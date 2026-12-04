@@ -16,6 +16,13 @@ from app.global_hotkey import GlobalCtrlDoubleSpaceListener
 from app.menu_actions import setup_all_menus
 from app.modern_theme import DEFAULT_THEME, apply_modern_theme, get_available_themes
 from app.spotlight import SpotlightDialog
+from app.ux_helpers import (
+    RichPreviewPane,
+    SizeTableItem,
+    get_file_icon,
+    open_path,
+    show_table_context_menu,
+)
 import app.loaddialogs as loaddialogs
 from dbconnection.db_utils import ALLOWED_EXTENSIONS, create_table, get_db_connection
 
@@ -208,18 +215,27 @@ class MainWindow(QtWidgets.QMainWindow, Ui_MainWindow):
         self.verticalLayout.setStretch(1, 1)
         self.verticalLayout.setStretch(2, 0)
 
-        # Search input polish
-        self.lineeditsearch.setPlaceholderText("Search indexed files by name (press Enter) or click Filters (F7)...")
+        # Search input polish + 200ms live debounced search
+        self.lineeditsearch.setPlaceholderText("Search indexed files by name (live) or click Filters (F7)...")
         self.lineeditsearch.setClearButtonEnabled(True)
         search_icon = qta.icon('fa5s.search', color='#94a3b8')
         self.lineeditsearch.addAction(search_icon, QLineEdit.LeadingPosition)
+        self._search_debounce = QtCore.QTimer(self)
+        self._search_debounce.setSingleShot(True)
+        self._search_debounce.setInterval(200)
+        self._search_debounce.timeout.connect(self.Search)
+        self.lineeditsearch.textChanged.connect(lambda _t: self._search_debounce.start())
 
-        # Table polish
+        # Table polish + double-click open + right-click context menu
         self.tableWidget.setAlternatingRowColors(True)
         self.tableWidget.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.tableWidget.setSelectionMode(QAbstractItemView.SingleSelection)
+        self.tableWidget.setIconSize(QtCore.QSize(18, 18))
         self.tableWidget.horizontalHeader().setStretchLastSection(False)
         self.tableWidget.horizontalHeader().setSectionResizeMode(1, QHeaderView.Stretch)
+        self.tableWidget.cellDoubleClicked.connect(self._open_row_file)
+        self.tableWidget.setContextMenuPolicy(QtCore.Qt.CustomContextMenu)
+        self.tableWidget.customContextMenuRequested.connect(lambda pos: show_table_context_menu(self, pos))
 
         # Clear placeholder labels from Designer
         self.processlabel.setStyleSheet("")
@@ -227,11 +243,17 @@ class MainWindow(QtWidgets.QMainWindow, Ui_MainWindow):
         self.dbconnectioninfo.setStyleSheet("color: #94a3b8; font-size: 12px;")
         self.dbconnectioninfo.setText("")
 
-        # Resizable table + collapsible right-side Preview Pane (View -> Preview, Alt+P)
-        self.preview_pane = QtWidgets.QTextEdit(self.Mainpage)
-        self.preview_pane.setReadOnly(True)
-        self.preview_pane.setMinimumWidth(180)
-        self.preview_pane.setPlaceholderText("Select a file to preview...")
+        # Empty-state overlay inside table
+        self.empty_label = QtWidgets.QLabel(
+            "No matching files found — try clearing filters or adding folders in Tools -> Options",
+            self.tableWidget,
+        )
+        self.empty_label.setAlignment(QtCore.Qt.AlignCenter)
+        self.empty_label.setStyleSheet("color: #64748b; font-size: 13px; background: transparent;")
+        self.empty_label.setVisible(False)
+
+        # Resizable table + collapsible right-side Rich Preview Pane (View -> Preview, Alt+P)
+        self.preview_pane = RichPreviewPane(self.Mainpage)
         self.preview_pane.setVisible(False)
 
         self.main_splitter = QtWidgets.QSplitter(QtCore.Qt.Horizontal, self.Mainpage)
@@ -247,6 +269,7 @@ class MainWindow(QtWidgets.QMainWindow, Ui_MainWindow):
 
         # Inline quick-filter bar synced with Search menu actions
         self.setup_filter_bar()
+        self.setup_watched_folders_settings()
 
     def setup_filter_bar(self):
         self.filter_bar_widget = QtWidgets.QWidget(self.Mainpage)
@@ -302,24 +325,82 @@ class MainWindow(QtWidgets.QMainWindow, Ui_MainWindow):
 
         self.verticalLayout_2.addWidget(self.filter_bar_widget)
 
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        if hasattr(self, "empty_label") and self.empty_label.isVisible():
+            self.empty_label.setGeometry(self.tableWidget.viewport().rect())
+
+    def _open_row_file(self, row, _col):
+        item = self.tableWidget.item(row, 1)
+        if item:
+            open_path(item.text(), reveal_folder=False)
+
     def _update_preview_pane(self):
         if not self.preview_pane.isVisible():
             return
         row = self.tableWidget.currentRow()
         if row < 0:
-            self.preview_pane.clear()
+            self.preview_pane.clear_preview()
             return
-        path_item = self.tableWidget.item(row, 1)
-        path = path_item.text() if path_item else ""
-        if not path or not os.path.isfile(path):
-            self.preview_pane.setPlainText(f"Path: {path}\n(File not accessible locally)")
-            return
-        try:
-            from core.extractors import extract_text
-            text = extract_text(path)
-            self.preview_pane.setPlainText(text[:4000] if text else f"File: {path}\n(No text preview available)")
-        except Exception as exc:
-            self.preview_pane.setPlainText(f"Preview unavailable: {exc}")
+        name = self.tableWidget.item(row, 0).text() if self.tableWidget.item(row, 0) else ""
+        path = self.tableWidget.item(row, 1).text() if self.tableWidget.item(row, 1) else ""
+        ftype = self.tableWidget.item(row, 2).text() if self.tableWidget.item(row, 2) else ""
+        mtime = self.tableWidget.item(row, 3).text() if self.tableWidget.item(row, 3) else ""
+        size_text = self.tableWidget.item(row, 4).text() if self.tableWidget.item(row, 4) else ""
+        self.preview_pane.show_entry(name, path, ftype, mtime, size_text)
+
+    def setup_watched_folders_settings(self):
+        """Replace legacy MySQL credentials form with a Watched Folders manager."""
+        from services.filemonitor import get_internal_drives, save_watch_dirs
+
+        for w in (self.label, self.dbusername, self.label_2, self.dbpass, self.label_3, self.pathindexdir, self.openindexdir, self.btndbconnct):
+            w.setVisible(False)
+
+        title = QtWidgets.QLabel("Watched Folders (Real-Time Metadata Monitoring)", self.Settings)
+        title.setStyleSheet("font-weight: 700; font-size: 15px;")
+        self.verticalLayout_3.insertWidget(0, title)
+
+        self.watch_list_widget = QtWidgets.QListWidget(self.Settings)
+        for d in get_internal_drives():
+            self.watch_list_widget.addItem(d)
+        self.verticalLayout_3.insertWidget(1, self.watch_list_widget)
+
+        btn_row = QtWidgets.QHBoxLayout()
+        add_btn = QtWidgets.QPushButton("Add Folder...", self.Settings)
+        rem_btn = QtWidgets.QPushButton("Remove Selected", self.Settings)
+        apply_btn = QtWidgets.QPushButton("Save && Rescan", self.Settings)
+        apply_btn.setObjectName("btndbconnct")
+
+        def _add():
+            folder = QFileDialog.getExistingDirectory(self, "Select Folder to Monitor")
+            if folder and not self.watch_list_widget.findItems(folder, QtCore.Qt.MatchExactly):
+                self.watch_list_widget.addItem(folder)
+
+        def _remove():
+            row = self.watch_list_widget.currentRow()
+            if row >= 0:
+                self.watch_list_widget.takeItem(row)
+
+        def _apply():
+            dirs = [self.watch_list_widget.item(i).text() for i in range(self.watch_list_widget.count())]
+            save_watch_dirs(dirs)
+            if not os.path.exists("/.dockerenv"):
+                from services.filemonitor import start_background_monitor
+                for obs in getattr(self, "_bg_observers", []) or []:
+                    obs.stop()
+                self._bg_observers = start_background_monitor()
+            self.dbconnectioninfo.setText(f"Saved {len(dirs)} watched folder(s) & started rescan.")
+            self.stackedWidget.setCurrentIndex(0)
+
+        add_btn.clicked.connect(_add)
+        rem_btn.clicked.connect(_remove)
+        apply_btn.clicked.connect(_apply)
+        btn_row.addWidget(add_btn)
+        btn_row.addWidget(rem_btn)
+        btn_row.addStretch(1)
+        btn_row.addWidget(apply_btn)
+        self.verticalLayout_3.insertLayout(2, btn_row)
+        self.cancelBtn.setText("Back")
 
     def load_saved_theme(self) -> str:
         try:
@@ -442,31 +523,34 @@ class MainWindow(QtWidgets.QMainWindow, Ui_MainWindow):
             self.pathindexdir.setText(folder_path)
     def tablestyle(self):
         self.tableWidget.verticalHeader().setDefaultSectionSize(38)
-        table_header = ["Name", "Path", "Type", "Modification Time", "Size (bytes)"]
+        table_header = ["Name", "Path", "Type", "Modification Time", "Size"]
         self.tableWidget.setHorizontalHeaderLabels(table_header)
-        column_widths = [260, 460, 90, 200, 120]
+        column_widths = [260, 460, 90, 190, 110]
         for col, width in enumerate(column_widths):
             self.tableWidget.setColumnWidth(col, width)
 
     def update_table(self):
         if not self.data:
             self.tableWidget.setRowCount(0)
+            if hasattr(self, "empty_label"):
+                self.empty_label.setGeometry(self.tableWidget.viewport().rect())
+                self.empty_label.setVisible(True)
             return
+
+        if hasattr(self, "empty_label"):
+            self.empty_label.setVisible(False)
 
         was_sorting = self.tableWidget.isSortingEnabled()
         self.tableWidget.setSortingEnabled(False)
         self.tableWidget.setRowCount(len(self.data))
         for row, entry in enumerate(self.data):
-            self.tableWidget.setItem(row, 0, QTableWidgetItem(entry.get("name", "N/A")))
+            ftype = entry.get("type", "") or ""
+            name_item = QTableWidgetItem(get_file_icon(ftype), entry.get("name", "N/A"))
+            self.tableWidget.setItem(row, 0, name_item)
             self.tableWidget.setItem(row, 1, QTableWidgetItem(entry.get("path", "N/A")))
-            self.tableWidget.setItem(row, 2, QTableWidgetItem(entry.get("type", "N/A")))
+            self.tableWidget.setItem(row, 2, QTableWidgetItem(ftype or "folder"))
             self.tableWidget.setItem(row, 3, QTableWidgetItem(str(entry.get("modification_time", "N/A"))))
-            size_item = QTableWidgetItem()
-            try:
-                size_item.setData(QtCore.Qt.EditRole, int(entry.get("size") or 0))
-            except (TypeError, ValueError):
-                size_item.setText(str(entry.get("size", "0")))
-            self.tableWidget.setItem(row, 4, size_item)
+            self.tableWidget.setItem(row, 4, SizeTableItem(entry.get("size", 0), ftype))
         self.tableWidget.setSortingEnabled(was_sorting)
 
     def Search(self):

@@ -57,6 +57,8 @@ This document records all changes, architectural decisions, environment contract
   - Added directory indexing (`type = 'folder'`), recursive delete/move handling, `SKIP_DIR_NAMES` filtering, and `WATCH_POLLING` (`PollingObserver(timeout=0.5)`).
 - **`installer/`** *(new)*:
   - Added `DeepSearch-Beta-Setup.bat`, `install_beta.ps1`, `Uninstall-DeepSearch-Beta.bat`, `uninstall_beta.ps1`, and `deepsearch_beta.iss` (`v0.2.0-beta`) with Desktop/Start Menu shortcuts, Windows Uninstall registry entry, and auto-started background monitor.
+- **`DeepSearch/app/ux_helpers.py`** *(new)* & **`DeepSearch/app/global_hotkey.py`** *(new)*:
+  - Added file-type icons, human-readable sizes (`SizeTableItem` with numeric sort), 200ms debounced live search, double-click open, right-click context menu, empty-state overlay, `RichPreviewPane` (metadata + image thumbnails + text), Watched Folders manager in Settings (`~/.myapp_watch_dirs.json`), system tray background mode, and system-wide `Ctrl + double Spacebar` global hotkey.
 
 ---
 

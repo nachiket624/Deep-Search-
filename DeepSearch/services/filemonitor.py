@@ -1,3 +1,4 @@
+import json
 import os
 import sys
 current_dir = os.path.dirname(os.path.abspath(__file__))
@@ -125,11 +126,35 @@ class FileEventHandler(FileSystemEventHandler):
         if event.is_directory:
             initial_metadata_scan([event.dest_path])
 
+WATCH_DIRS_FILE = os.path.join(os.path.expanduser("~"), ".myapp_watch_dirs.json")
+
+
+def load_saved_watch_dirs():
+    """Return user-configured watched folders if saved."""
+    try:
+        if os.path.exists(WATCH_DIRS_FILE):
+            with open(WATCH_DIRS_FILE, "r", encoding="utf-8") as f:
+                dirs = json.load(f)
+            return [d for d in dirs if isinstance(d, str) and os.path.isdir(d)]
+    except Exception:
+        pass
+    return []
+
+
+def save_watch_dirs(dirs):
+    """Persist user-configured watched folders."""
+    with open(WATCH_DIRS_FILE, "w", encoding="utf-8") as f:
+        json.dump(list(dict.fromkeys(dirs)), f, indent=2)
+
+
 # --- Get Internal Drives ---
 def get_internal_drives():
     watch_dirs = os.getenv("WATCH_DIRS")
     if watch_dirs:
         return [d.strip() for d in watch_dirs.split(os.pathsep) if d.strip() and os.path.isdir(d.strip())]
+    saved = load_saved_watch_dirs()
+    if saved:
+        return saved
     if os.name == "nt":
         candidates = [
             os.path.join(os.path.expanduser("~"), "Documents"),
