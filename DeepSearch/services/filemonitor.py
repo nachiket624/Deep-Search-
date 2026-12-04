@@ -46,27 +46,35 @@ def update_file_record(filepath):
             return
         cursor = conn.cursor()
         if os.path.exists(filepath):
-            file = os.path.basename(filepath)
-            file_extension = os.path.splitext(file)[1].lower()
-            if file_extension in ALLOWED_EXTENSIONS:
-                modification_time = formatdate(os.path.getmtime(filepath))
+            name = os.path.basename(filepath)
+            is_dir = os.path.isdir(filepath)
+            if is_dir:
+                if name.lower() in SKIP_DIR_NAMES:
+                    return
+                file_extension = "folder"
+                size = 0
+            else:
+                file_extension = os.path.splitext(name)[1].lower()
+                if file_extension not in ALLOWED_EXTENSIONS:
+                    return
                 size = os.path.getsize(filepath)
-                cursor.execute(
-                    """
-                    INSERT INTO files (name, path, type, modification_time, size)
-                    VALUES (?, ?, ?, ?, ?)
-                    ON CONFLICT(path) DO UPDATE SET
-                        name = excluded.name,
-                        type = excluded.type,
-                        modification_time = excluded.modification_time,
-                        size = excluded.size,
-                        updated_at = CURRENT_TIMESTAMP
-                    """,
-                    (file, filepath, file_extension, modification_time, size),
-                )
-                logging.info(f"Indexed/Updated: {filepath}")
+            modification_time = formatdate(os.path.getmtime(filepath))
+            cursor.execute(
+                """
+                INSERT INTO files (name, path, type, modification_time, size)
+                VALUES (?, ?, ?, ?, ?)
+                ON CONFLICT(path) DO UPDATE SET
+                    name = excluded.name,
+                    type = excluded.type,
+                    modification_time = excluded.modification_time,
+                    size = excluded.size,
+                    updated_at = CURRENT_TIMESTAMP
+                """,
+                (name, filepath, file_extension, modification_time, size),
+            )
+            logging.info(f"Indexed/Updated: {filepath}")
         else:
-            cursor.execute("DELETE FROM files WHERE path = ?", (filepath,))
+            cursor.execute("DELETE FROM files WHERE path = ? OR path LIKE ?", (filepath, filepath + os.sep + "%"))
             logging.info(f"Deleted from DB: {filepath}")
         conn.commit()
     except Exception:
@@ -81,38 +89,41 @@ def handle_indexing(file_path, action):
     return
 
 
+SKIP_DIR_NAMES = {"$recycle.bin", "system volume information", "windows", "programdata", ".git", "__pycache__", "node_modules", ".venv"}
+
+
 def initial_metadata_scan(directories):
-    """Ensure existing files in watched directories are present in SQLite."""
+    """Ensure existing folders and files in watched directories are present in SQLite."""
     for directory in directories:
-        for root, _, files in os.walk(directory):
+        for root, dirs, files in os.walk(directory):
+            dirs[:] = [d for d in dirs if d.lower() not in SKIP_DIR_NAMES]
+            for dname in dirs:
+                update_file_record(os.path.join(root, dname))
             for fname in files:
                 update_file_record(os.path.join(root, fname))
 
 # --- Watchdog Event Handler ---
 class FileEventHandler(FileSystemEventHandler):
     def on_modified(self, event):
-        if not event.is_directory:
-            logging.info(f"File modified: {event.src_path}")
-            update_file_record(event.src_path)
-            handle_indexing(event.src_path, "update")
+        logging.info(f"Modified: {event.src_path}")
+        update_file_record(event.src_path)
 
     def on_created(self, event):
-        if not event.is_directory:
-            logging.info(f"File created: {event.src_path}")
-            update_file_record(event.src_path)
-            handle_indexing(event.src_path, "add")
+        logging.info(f"Created: {event.src_path}")
+        update_file_record(event.src_path)
+        if event.is_directory:
+            initial_metadata_scan([event.src_path])
 
     def on_deleted(self, event):
-        if not event.is_directory:
-            logging.info(f"File deleted: {event.src_path}")
-            update_file_record(event.src_path)
-            handle_indexing(event.src_path, "remove")
+        logging.info(f"Deleted: {event.src_path}")
+        update_file_record(event.src_path)
 
     def on_moved(self, event):
-        if not event.is_directory:
-            logging.info(f"File moved from {event.src_path} to {event.dest_path}")
-            update_file_record(event.src_path)
-            update_file_record(event.dest_path)
+        logging.info(f"Moved from {event.src_path} to {event.dest_path}")
+        update_file_record(event.src_path)
+        update_file_record(event.dest_path)
+        if event.is_directory:
+            initial_metadata_scan([event.dest_path])
 
 # --- Get Internal Drives ---
 def get_internal_drives():
@@ -138,12 +149,11 @@ def main():
     initial_metadata_scan(drives)
 
     use_polling = os.getenv("WATCH_POLLING", "").lower() in ("1", "true", "yes")
-    observer_cls = PollingObserver if use_polling else Observer
     observers = []
     for drive in drives:
         logging.info(f"Monitoring started on: {drive} (polling={use_polling})")
         event_handler = FileEventHandler()
-        observer = observer_cls()
+        observer = PollingObserver(timeout=0.5) if use_polling else Observer()
         observer.schedule(event_handler, drive, recursive=True)
         observer.start()
         observers.append(observer)
