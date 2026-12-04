@@ -224,7 +224,8 @@ QPushButton[filterPill="true"] {{
     color: {p['text_muted']};
     border: 1px solid {p['border']};
     border-radius: 14px;
-    padding: 4px 12px;
+    padding: 5px 14px;
+    min-width: 26px;
     font-size: 12px;
     font-weight: 500;
 }}

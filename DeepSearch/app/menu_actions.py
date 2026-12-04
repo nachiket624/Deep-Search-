@@ -33,7 +33,9 @@ def setup_all_menus(win):
     win._zoom_level = 0
     win._sort_col = 0
     win._sort_order = Qt.AscendingOrder
+    win._on_top_mode = "never"
     win._active_file_list = None
+    win._custom_db_path = None
     win._bookmarks = _load_bookmarks()
 
     _build_file_menu(win)
@@ -81,7 +83,10 @@ def _build_edit_menu(win):
 
 def _build_view_menu(win):
     m = win.menubar.addMenu("View")
-    _add_action(m, "Filters", lambda _c=False: win.showadvsearchdig(True), parent=win)
+    _add_action(
+        m, "Filters", lambda checked=False: _toggle_filter_bar(win, checked),
+        checkable=True, checked=True, parent=win,
+    )
     win.actionPreview = _add_action(
         m, "Preview", lambda checked=False: _toggle_preview(win, checked), "Alt+P", checkable=True, parent=win
     )
@@ -93,14 +98,14 @@ def _build_view_menu(win):
 
     view_group = QActionGroup(win)
     view_group.setExclusive(True)
-    for label, sc, row_h, checked in [
-        ("Extra Large Thumbnails", "Ctrl+Shift+1", 72, False),
-        ("Large Thumbnails", "Ctrl+Shift+2", 56, False),
-        ("Medium Thumbnails", "Ctrl+Shift+3", 46, False),
-        ("Details", "Ctrl+Shift+6", 38, True),
+    for label, sc, row_h, font_pt, checked in [
+        ("Extra Large Thumbnails", "Ctrl+Shift+1", 72, 12, False),
+        ("Large Thumbnails", "Ctrl+Shift+2", 56, 11, False),
+        ("Medium Thumbnails", "Ctrl+Shift+3", 46, 10, False),
+        ("Details", "Ctrl+Shift+6", 38, 10, True),
     ]:
         act = _add_action(
-            m, label, lambda _c=False, h=row_h: win.tableWidget.verticalHeader().setDefaultSectionSize(h),
+            m, label, lambda _c=False, h=row_h, pt=font_pt: _set_view_density(win, h, pt),
             sc, checkable=True, checked=checked, parent=win,
         )
         view_group.addAction(act)
@@ -179,6 +184,7 @@ def _build_search_menu(win):
     m.addAction(win.actionMatch_Diacritics)
     m.addSeparator()
     m.addAction(win.actionEnable_Regex)
+    _add_action(m, "Spotlight Search...", lambda _c=False: win.show_spotlight(), "Ctrl+Space", parent=win)
     _add_action(m, "Advanced Search...", lambda _c=False: win.showadvsearchdig(True), parent=win)
     m.addSeparator()
     _add_action(m, "Add to Filters...", lambda _c=False: win.showadvsearchdig(True), parent=win)
@@ -215,14 +221,20 @@ def _refresh_bookmarks_menu(win):
         m.addSeparator()
         for bm in win._bookmarks:
             label = bm.get("name") or bm.get("query") or "(empty)"
-            _add_action(m, label, lambda _c=False, q=bm.get("query", ""): _apply_bookmark(win, q), parent=win)
+            _add_action(
+                m, label,
+                lambda _c=False, b=bm: _apply_bookmark(win, b.get("query", ""), b.get("category", "Everything")),
+                parent=win,
+            )
 
 
 def _build_tools_menu(win):
     m = win.menubar.addMenu("Tools")
-    _add_action(m, "Connect to ETP Server...", lambda _c=False: win.stackedWidget.setCurrentIndex(1), parent=win)
-    _add_action(m, "Disconnect from ETP Server", lambda _c=False: _go_home(win), enabled=False, parent=win)
-    _add_action(m, "File List Editor...", lambda _c=False: _open_file_list(win), parent=win)
+    _add_action(m, "Connect to Database...", lambda _c=False: _connect_database(win), parent=win)
+    win.actionDisconnectDb = _add_action(
+        m, "Reset to Default Database", lambda _c=False: _disconnect_database(win), enabled=False, parent=win
+    )
+    _add_action(m, "File List Editor...", lambda _c=False: _open_file_list_editor(win), parent=win)
     m.addSeparator()
     _add_action(m, "Options...", lambda _c=False: win.stackedWidget.setCurrentIndex(1), "Ctrl+P", parent=win)
 
@@ -233,7 +245,8 @@ def _build_help_menu(win):
         m, "Deep Search Help",
         lambda _c=False: QtWidgets.QMessageBox.information(
             win, "Deep Search Help",
-            "Type a filename and press Enter to search.\nUse Search menu options (Match Case, Whole Word, Regex) or F7 for Advanced Search."
+            "Type a filename and press Enter to search.\n"
+            "Use the inline filter pills or Search menu (Match Case, Whole Word, Regex), or press F7 for Advanced Search."
         ),
         "F1", parent=win,
     )
@@ -241,7 +254,8 @@ def _build_help_menu(win):
         m, "Search Syntax",
         lambda _c=False: QtWidgets.QMessageBox.information(
             win, "Search Syntax",
-            "• Substring match by default\n• Enable Match Case (Ctrl+I), Whole Word (Ctrl+B), Match Path (Ctrl+U), or Regex (Ctrl+R) under Search."
+            "• Substring match by default\n"
+            "• Toggle Match Case (Ctrl+I), Whole Word (Ctrl+B), Match Path (Ctrl+U), or Regex (Ctrl+R) in Search or the filter bar."
         ),
         parent=win,
     )
@@ -249,7 +263,7 @@ def _build_help_menu(win):
         m, "Regex Syntax",
         lambda _c=False: QtWidgets.QMessageBox.information(
             win, "Regex Syntax",
-            "When Enable Regex (Ctrl+R) is checked, standard Python/SQL regex patterns like ^report.*\\.pdf$ are supported."
+            "When Enable Regex (Ctrl+R) is checked, standard Python regex patterns like ^report.*\\.pdf$ are supported."
         ),
         parent=win,
     )
@@ -257,7 +271,8 @@ def _build_help_menu(win):
         m, "Command Line Options",
         lambda _c=False: QtWidgets.QMessageBox.information(
             win, "Command Line Options",
-            "Environment variables:\nDB_HOST, DB_PORT, DB_NAME, DB_USER, DB_PASSWORD, INDEX_DIR, LOG_DIR, WATCH_DIRS"
+            "Environment variables:\n"
+            "DEEPSEARCH_DB_PATH, WATCH_DIRS, WATCH_POLLING, LOG_DIR, INDEX_DIR, APP_MODE"
         ),
         parent=win,
     )
@@ -266,7 +281,7 @@ def _build_help_menu(win):
         m, "About Deep Search...",
         lambda _c=False: QtWidgets.QMessageBox.about(
             win, "About Deep Search",
-            "Deep Search\nFast local & Dockerized file and document search powered by MySQL, Whoosh, and PySide6."
+            "Deep Search\nFast local & Dockerized file metadata search powered by SQLite (WAL) and PySide6."
         ),
         "Ctrl+F1", parent=win,
     )
@@ -286,7 +301,6 @@ def _open_file_list(win):
     path, _ = QtWidgets.QFileDialog.getOpenFileName(win, "Open File List", "", "CSV / JSON (*.csv *.json)")
     if not path:
         return
-    rows = []
     try:
         if path.lower().endswith(".json"):
             with open(path, "r", encoding="utf-8") as f:
@@ -375,9 +389,23 @@ def _invert_selection(win):
         sel_model.select(idx, QtCore.QItemSelectionModel.Toggle | QtCore.QItemSelectionModel.Rows)
 
 
+def _toggle_filter_bar(win, checked):
+    if hasattr(win, "filter_bar_widget"):
+        win.filter_bar_widget.setVisible(checked)
+
+
 def _toggle_preview(win, checked):
     if hasattr(win, "preview_pane"):
         win.preview_pane.setVisible(checked)
+        if checked:
+            win._update_preview_pane()
+
+
+def _set_view_density(win, row_height, font_pt):
+    font = win.tableWidget.font()
+    font.setPointSize(font_pt)
+    win.tableWidget.setFont(font)
+    win.tableWidget.verticalHeader().setDefaultSectionSize(row_height)
 
 
 def _adjust_zoom(win, delta, reset=False):
@@ -411,7 +439,9 @@ def _refresh(win):
 
 
 def _set_on_top(win, mode):
-    win.setWindowFlag(Qt.WindowStaysOnTopHint, mode == "always")
+    win._on_top_mode = mode
+    stay = mode == "always" or (mode == "searching" and bool(win.lineeditsearch.text().strip()))
+    win.setWindowFlag(Qt.WindowStaysOnTopHint, stay)
     win.show()
 
 
@@ -433,30 +463,179 @@ def _save_bookmarks(bookmarks):
         pass
 
 
+def _active_category(win) -> str:
+    for act in [
+        win.actionEverything, win.actionAudio, win.actionCompressed,
+        win.actionDocument, win.actionExecutable, win.actionFolder,
+        win.actionPicture, win.actionVideo,
+    ]:
+        if act.isChecked():
+            return act.text()
+    return "Everything"
+
+
 def _add_bookmark(win):
     query = win.lineeditsearch.text().strip()
-    name, ok = QtWidgets.QInputDialog.getText(win, "Add Bookmark", "Bookmark name:", text=query or "My Search")
+    cat = _active_category(win)
+    default_name = f"{cat}: {query}" if query else cat
+    name, ok = QtWidgets.QInputDialog.getText(win, "Add Bookmark", "Bookmark name:", text=default_name)
     if ok and name.strip():
-        win._bookmarks.append({"name": name.strip(), "query": query})
+        win._bookmarks.append({"name": name.strip(), "query": query, "category": cat})
         _save_bookmarks(win._bookmarks)
         _refresh_bookmarks_menu(win)
+        win.processlabel.setText(f"Bookmark saved: {name.strip()}")
 
 
 def _organize_bookmarks(win):
-    if not win._bookmarks:
-        QtWidgets.QMessageBox.information(win, "Bookmarks", "No bookmarks saved yet.")
-        return
-    names = [b.get("name", "") for b in win._bookmarks]
-    choice, ok = QtWidgets.QInputDialog.getItem(win, "Remove Bookmark", "Select bookmark to delete:", names, 0, False)
-    if ok and choice:
-        win._bookmarks = [b for b in win._bookmarks if b.get("name") != choice]
-        _save_bookmarks(win._bookmarks)
-        _refresh_bookmarks_menu(win)
+    dlg = QtWidgets.QDialog(win)
+    dlg.setWindowTitle("Organize Bookmarks")
+    dlg.resize(420, 320)
+    layout = QtWidgets.QVBoxLayout(dlg)
+    list_widget = QtWidgets.QListWidget(dlg)
+    for bm in win._bookmarks:
+        cat = bm.get("category", "Everything")
+        q = bm.get("query", "")
+        list_widget.addItem(f"{bm.get('name', '')}  [{cat} | '{q}']")
+    layout.addWidget(list_widget)
+
+    btns = QtWidgets.QHBoxLayout()
+    open_btn = QtWidgets.QPushButton("Open", dlg)
+    del_btn = QtWidgets.QPushButton("Delete", dlg)
+    close_btn = QtWidgets.QPushButton("Close", dlg)
+    btns.addWidget(open_btn)
+    btns.addWidget(del_btn)
+    btns.addStretch(1)
+    btns.addWidget(close_btn)
+    layout.addLayout(btns)
+
+    def _open_selected():
+        row = list_widget.currentRow()
+        if 0 <= row < len(win._bookmarks):
+            bm = win._bookmarks[row]
+            _apply_bookmark(win, bm.get("query", ""), bm.get("category", "Everything"))
+            dlg.accept()
+
+    def _delete_selected():
+        row = list_widget.currentRow()
+        if 0 <= row < len(win._bookmarks):
+            win._bookmarks.pop(row)
+            list_widget.takeItem(row)
+            _save_bookmarks(win._bookmarks)
+            _refresh_bookmarks_menu(win)
+
+    open_btn.clicked.connect(_open_selected)
+    del_btn.clicked.connect(_delete_selected)
+    close_btn.clicked.connect(dlg.close)
+    dlg.exec()
 
 
-def _apply_bookmark(win, query):
+def _apply_bookmark(win, query, category="Everything"):
     win.lineeditsearch.setText(query)
-    if query:
-        win.Search()
-    else:
-        _go_home(win)
+    for act in [
+        win.actionEverything, win.actionAudio, win.actionCompressed,
+        win.actionDocument, win.actionExecutable, win.actionFolder,
+        win.actionPicture, win.actionVideo,
+    ]:
+        if act.text() == category:
+            act.setChecked(True)
+            break
+    win.Search()
+
+
+def _connect_database(win):
+    import dbconnection.db_utils as db_utils
+
+    path, _ = QtWidgets.QFileDialog.getOpenFileName(
+        win, "Select SQLite Database", os.path.dirname(db_utils.DB_PATH), "SQLite DB (*.db *.sqlite *.sqlite3)"
+    )
+    if not path:
+        return
+    win._default_db_path = getattr(win, "_default_db_path", db_utils.DB_PATH)
+    db_utils.DB_PATH = path
+    db_utils.create_table()
+    win.actionDisconnectDb.setEnabled(True)
+    _refresh(win)
+    win.processlabel.setText(f"Connected to DB: {os.path.basename(path)}")
+
+
+def _disconnect_database(win):
+    import dbconnection.db_utils as db_utils
+
+    if getattr(win, "_default_db_path", None):
+        db_utils.DB_PATH = win._default_db_path
+    win.actionDisconnectDb.setEnabled(False)
+    _refresh(win)
+    win.processlabel.setText("Reset to default SQLite database")
+
+
+def _open_file_list_editor(win):
+    dlg = QtWidgets.QDialog(win)
+    dlg.setWindowTitle("File List Editor")
+    dlg.resize(700, 420)
+    layout = QtWidgets.QVBoxLayout(dlg)
+
+    table = QtWidgets.QTableWidget(dlg)
+    table.setColumnCount(3)
+    table.setHorizontalHeaderLabels(["Name", "Path", "Size"])
+    table.horizontalHeader().setSectionResizeMode(1, QtWidgets.QHeaderView.Stretch)
+    rows = list(getattr(win, "data", []) or [])
+    table.setRowCount(len(rows))
+    for i, r in enumerate(rows):
+        table.setItem(i, 0, QtWidgets.QTableWidgetItem(str(r.get("name", ""))))
+        table.setItem(i, 1, QtWidgets.QTableWidgetItem(str(r.get("path", ""))))
+        table.setItem(i, 2, QtWidgets.QTableWidgetItem(str(r.get("size", ""))))
+    layout.addWidget(table)
+
+    btns = QtWidgets.QHBoxLayout()
+    add_btn = QtWidgets.QPushButton("Add File...", dlg)
+    rem_btn = QtWidgets.QPushButton("Remove Selected", dlg)
+    export_btn = QtWidgets.QPushButton("Export...", dlg)
+    close_btn = QtWidgets.QPushButton("Close", dlg)
+    btns.addWidget(add_btn)
+    btns.addWidget(rem_btn)
+    btns.addWidget(export_btn)
+    btns.addStretch(1)
+    btns.addWidget(close_btn)
+    layout.addLayout(btns)
+
+    def _add_file():
+        fpath, _ = QtWidgets.QFileDialog.getOpenFileName(dlg, "Add File to List")
+        if not fpath:
+            return
+        idx = table.rowCount()
+        table.insertRow(idx)
+        table.setItem(idx, 0, QtWidgets.QTableWidgetItem(os.path.basename(fpath)))
+        table.setItem(idx, 1, QtWidgets.QTableWidgetItem(fpath))
+        table.setItem(idx, 2, QtWidgets.QTableWidgetItem(str(os.path.getsize(fpath))))
+
+    def _remove_row():
+        r = table.currentRow()
+        if r >= 0:
+            table.removeRow(r)
+
+    def _export_editor():
+        out_path, _ = QtWidgets.QFileDialog.getSaveFileName(dlg, "Save File List", "filelist.csv", "CSV (*.csv);;JSON (*.json)")
+        if not out_path:
+            return
+        items = [
+            {
+                "name": table.item(r, 0).text() if table.item(r, 0) else "",
+                "path": table.item(r, 1).text() if table.item(r, 1) else "",
+                "size": table.item(r, 2).text() if table.item(r, 2) else "",
+            }
+            for r in range(table.rowCount())
+        ]
+        if out_path.lower().endswith(".json"):
+            with open(out_path, "w", encoding="utf-8") as f:
+                json.dump(items, f, indent=2)
+        else:
+            with open(out_path, "w", newline="", encoding="utf-8") as f:
+                w = csv.DictWriter(f, fieldnames=["name", "path", "size"])
+                w.writeheader()
+                w.writerows(items)
+
+    add_btn.clicked.connect(_add_file)
+    rem_btn.clicked.connect(_remove_row)
+    export_btn.clicked.connect(_export_editor)
+    close_btn.clicked.connect(dlg.close)
+    dlg.exec()

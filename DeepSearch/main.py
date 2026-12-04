@@ -1,6 +1,6 @@
 from PySide6 import QtWidgets
 from PySide6 import QtCore
-from PySide6.QtGui import QAction, QActionGroup, QIcon
+from PySide6.QtGui import QAction, QActionGroup, QIcon, QKeySequence, QShortcut
 from PySide6.QtWidgets import *
 import sys
 import os
@@ -13,6 +13,7 @@ import qtawesome as qta
 from app.MainWindow import Ui_MainWindow
 from app.menu_actions import setup_all_menus
 from app.modern_theme import DEFAULT_THEME, apply_modern_theme, get_available_themes
+from app.spotlight import SpotlightDialog
 import app.loaddialogs as loaddialogs
 from dbconnection.db_utils import ALLOWED_EXTENSIONS, create_table, get_db_connection
 
@@ -45,16 +46,36 @@ except ImportError:
 def get_enabled_actions(actions):
     return [action for action in actions if action.isChecked()]
 
-def fetch_all_files():  
-        """Fetch all file records from the MySQL database."""
-        conn = get_db_connection(use_database=True)
-        if conn is None:
-            return
+def fetch_all_files():
+    """Fetch all file records from the SQLite database."""
+    conn = get_db_connection(use_database=True)
+    if conn is None:
+        return []
+    try:
         cursor = conn.cursor(dictionary=True)
-        cursor.execute("SELECT name, path, type, modification_time, size FROM files LIMIT 100")
+        cursor.execute("SELECT name, path, type, modification_time, size FROM files ORDER BY updated_at DESC LIMIT 200")
         data = cursor.fetchall()
-        conn.close()
+        cursor.close()
         return data
+    finally:
+        conn.close()
+
+
+def get_db_fingerprint():
+    """Return (row_count, latest_updated_at) to detect background monitor changes."""
+    conn = get_db_connection(use_database=True)
+    if conn is None:
+        return None
+    try:
+        cursor = conn.cursor()
+        cursor.execute("SELECT COUNT(*), COALESCE(MAX(updated_at), '') FROM files")
+        row = cursor.fetchone()
+        cursor.close()
+        return tuple(row) if row else (0, "")
+    except Exception:
+        return None
+    finally:
+        conn.close()
     
 def search_files_in_db(
     filename="",
@@ -124,6 +145,7 @@ class MainWindow(QtWidgets.QMainWindow, Ui_MainWindow):
         super(MainWindow, self).__init__()
         self.w = None
         self.w1 = None
+        self.spotlight_dialog = None
         self.setupUi(self)
         self.setWindowTitle("Deep Search")
         self.setWindowIcon(QIcon(os.path.join(basedir, 'assets', 'icon.png')))
@@ -131,6 +153,11 @@ class MainWindow(QtWidgets.QMainWindow, Ui_MainWindow):
         self.current_theme = self.load_saved_theme()
         self.setup_modern_ui()
         setup_all_menus(self)
+        self._last_db_fingerprint = None
+        self._sync_timer = QtCore.QTimer(self)
+        self._sync_timer.setInterval(500)
+        self._sync_timer.timeout.connect(self._sync_if_db_changed)
+        self._setup_spotlight_shortcuts()
         QtCore.QTimer.singleShot(0, self.post_ui_load)
         adjicon = qta.icon('ei.adjust-alt', color='#818cf8')
         self.advsearchbtn.setIcon(adjicon)
@@ -199,7 +226,9 @@ class MainWindow(QtWidgets.QMainWindow, Ui_MainWindow):
         self.setup_filter_bar()
 
     def setup_filter_bar(self):
-        filter_bar = QtWidgets.QHBoxLayout()
+        self.filter_bar_widget = QtWidgets.QWidget(self.Mainpage)
+        filter_bar = QtWidgets.QHBoxLayout(self.filter_bar_widget)
+        filter_bar.setContentsMargins(0, 0, 0, 0)
         filter_bar.setSpacing(6)
         self._category_buttons = {}
         category_group = QtWidgets.QButtonGroup(self)
@@ -247,7 +276,7 @@ class MainWindow(QtWidgets.QMainWindow, Ui_MainWindow):
             action.toggled.connect(lambda _c=False: self.Search())
             filter_bar.addWidget(btn)
 
-        self.verticalLayout_2.addLayout(filter_bar)
+        self.verticalLayout_2.addWidget(self.filter_bar_widget)
 
     def _update_preview_pane(self):
         if not self.preview_pane.isVisible():
@@ -312,11 +341,27 @@ class MainWindow(QtWidgets.QMainWindow, Ui_MainWindow):
 
     def post_ui_load(self):
         create_table()
+        self._last_db_fingerprint = get_db_fingerprint()
         self.data = fetch_all_files() or []
         self.tableWidget.setRowCount(len(self.data))
         self.tablestyle()
         self.update_table()
         self.processlabel.setText(f"Ready • {len(self.data)} files loaded")
+        self._sync_timer.start()
+
+    def _sync_if_db_changed(self):
+        if getattr(self, "_active_file_list", None):
+            return
+        fp = get_db_fingerprint()
+        if fp is None or fp == self._last_db_fingerprint:
+            return
+        self._last_db_fingerprint = fp
+        if self.lineeditsearch.text().strip() or not self.actionEverything.isChecked():
+            self.Search()
+        else:
+            self.data = fetch_all_files() or []
+            self.update_table()
+            self.processlabel.setText(f"Live sync • {len(self.data)} files loaded")
        
     
     def load_or_create_key(self):
@@ -378,13 +423,21 @@ class MainWindow(QtWidgets.QMainWindow, Ui_MainWindow):
             self.tableWidget.setRowCount(0)
             return
 
+        was_sorting = self.tableWidget.isSortingEnabled()
+        self.tableWidget.setSortingEnabled(False)
         self.tableWidget.setRowCount(len(self.data))
         for row, entry in enumerate(self.data):
             self.tableWidget.setItem(row, 0, QTableWidgetItem(entry.get("name", "N/A")))
             self.tableWidget.setItem(row, 1, QTableWidgetItem(entry.get("path", "N/A")))
             self.tableWidget.setItem(row, 2, QTableWidgetItem(entry.get("type", "N/A")))
             self.tableWidget.setItem(row, 3, QTableWidgetItem(str(entry.get("modification_time", "N/A"))))
-            self.tableWidget.setItem(row, 4, QTableWidgetItem(str(entry.get("size", "N/A"))))
+            size_item = QTableWidgetItem()
+            try:
+                size_item.setData(QtCore.Qt.EditRole, int(entry.get("size") or 0))
+            except (TypeError, ValueError):
+                size_item.setText(str(entry.get("size", "0")))
+            self.tableWidget.setItem(row, 4, size_item)
+        self.tableWidget.setSortingEnabled(was_sorting)
 
     def Search(self):
         actions = [
@@ -413,6 +466,43 @@ class MainWindow(QtWidgets.QMainWindow, Ui_MainWindow):
         self.update_table()
         active_cat = filetype[0] if filetype else "Everything"
         self.processlabel.setText(f"Filter: {active_cat} • {len(self.data)} matching files")
+        if getattr(self, "_on_top_mode", "never") == "searching":
+            self.setWindowFlag(QtCore.Qt.WindowStaysOnTopHint, bool(filename))
+            self.show()
+
+    def _setup_spotlight_shortcuts(self):
+        for seq in ("Ctrl+Space", "Ctrl+Alt+Space"):
+            sc = QShortcut(QKeySequence(seq), self)
+            sc.setContext(QtCore.Qt.ApplicationShortcut)
+            sc.activated.connect(self.show_spotlight)
+
+        # Global Ctrl+Alt+Space hotkey on Windows (avoids Win+I Windows Settings conflict)
+        if os.name == "nt":
+            try:
+                from ctypes import windll
+                # MOD_ALT (0x0001) | MOD_CONTROL (0x0002), VK_SPACE (0x20)
+                windll.user32.RegisterHotKey(int(self.winId()), 1, 0x0001 | 0x0002, 0x20)
+            except Exception:
+                pass
+
+    def nativeEvent(self, eventType, message):
+        if os.name == "nt" and eventType == b"windows_generic_MSG":
+            try:
+                import ctypes
+                from ctypes import wintypes
+
+                msg = wintypes.MSG.from_address(int(message))
+                if msg.message == 0x0312 and msg.wParam == 1:  # WM_HOTKEY
+                    self.show_spotlight()
+                    return True, 0
+            except Exception:
+                pass
+        return super().nativeEvent(eventType, message)
+
+    def show_spotlight(self):
+        if self.spotlight_dialog is None:
+            self.spotlight_dialog = SpotlightDialog(self, search_fn=search_files_in_db)
+        self.spotlight_dialog.open_centered()
 
     def showadvsearchdig(self, checked):
         if self.w is None:
