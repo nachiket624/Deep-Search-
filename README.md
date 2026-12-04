@@ -1,87 +1,112 @@
 # 🔍 Deep Search
 
-## 📖 Overview
+An open-source, cross-platform desktop file search and real-time metadata indexing application powered by **PySide6**, **SQLite (WAL)**, and **Watchdog**, with full **Docker + noVNC** and **Windows Beta Installer** support.
 
-Deep Search is a powerful search application designed to efficiently retrieve relevant information from vast datasets using advanced algorithms. Whether you are searching through structured or unstructured data, Deep Search delivers fast and accurate results.
+---
 
 ## ✨ Features
 
-- 🔥 **Advanced Search Algorithms**: Uses AI-powered techniques for optimized search results.
-- ⚡ **Fast Processing**: Retrieves data efficiently even from large datasets.
-- 🖥️ **User-Friendly Interface**: Simple and intuitive UI for ease of use.
-- 🔗 **Multi-Source Integration**: Supports data from multiple sources.
-- 🎯 **Customizable Filters**: Advanced filtering options for refined searches.
+- ⚡ **Instant Metadata Search:** Sub-millisecond local queries over file & folder metadata (`name`, `path`, `type`, `modification_time`, `size`) using SQLite 3 in WAL mode.
+- 🔄 **Real-Time OS File Monitoring:** Automatically indexes file and folder creations, modifications, renames/moves, and deletions in the background (`watchdog`).
+- 🔎 **Spotlight Search Overlay:** Press `Ctrl+Space` (or `Ctrl+Alt+Space` globally on Windows) for a floating Spotlight-style quick search bar.
+- 🎛️ **Quick Filters & Advanced Search (`F7`):** Filter by `Everything`, `Document`, `Audio`, `Picture`, `Video`, `Folder`, `Executable`, `Compressed`, plus `Match Case`, `Whole Word`, `Match Path`, `Regex`, date range, and file size.
+- 🎨 **Multi-Theme Modern UI:** Switch between 5 built-in themes (`Midnight Indigo`, `Light Slate`, `Emerald Forest`, `Sunset Amber`, `Nordic Frost`) via `File -> Theme`.
+- 📋 **Full Desktop Menu Bar:** Includes `File` (Export CSV/JSON, Open/Close File List), `Edit` (Copy/Move to Folder, Invert Selection), `View` (Preview pane `Alt+P`, Zoom, Sort by, On Top), `Bookmarks` (`Ctrl+D`), `Tools`, and `Help`.
+- 🐳 **Dockerized with Browser UI:** Run the full app + background monitor in Docker and access the GUI in any browser via **noVNC** (`http://localhost:6080`).
 
-## 🛠️ Installation
+---
 
-### 📌 Prerequisites
+## 🏗️ Project Structure
 
-Ensure you have the following installed on your system:
+```text
+Deep-Search-/
+├── DeepSearch/
+│   ├── main.py                  # PySide6 desktop GUI & live DB sync
+│   ├── app/
+│   │   ├── modern_theme.py      # 5-theme QSS palette builder
+│   │   ├── menu_actions.py      # File/Edit/View/Search/Bookmarks/Tools/Help
+│   │   ├── spotlight.py         # Floating Spotlight Search overlay
+│   │   ├── loaddialogs.py       # Advanced Search & result dialogs
+│   │   └── advancesearch.py     # SQLite advanced query builder
+│   ├── dbconnection/
+│   │   └── db_utils.py          # SQLite (WAL) connection & schema/indexes
+│   ├── core/                    # Modular document extractors & Whoosh manager
+│   ├── search/                  # Unified document search modules
+│   └── services/
+│       └── filemonitor.py       # Background OS-level metadata monitor
+├── installer/                   # Windows Beta Installer & Uninstaller
+├── Dockerfile
+├── docker-compose.yml
+├── entrypoint.sh
+└── CHANGELOG.md
+```
 
-- 🐍 Python 3.x
-- 📂 Required dependencies (listed in `requirements.txt`)
+---
 
-### 🔽 Steps
+## 🚀 Quick Start
 
-1. Clone the repository:
-   ```sh
-   git clone https://github.com/nachiket624/Deep-Search-
-   cd deep-search-
-   ```
-2. Install dependencies:
-   ```sh
-   pip install -r requirements.txt
-   ```
-3. Run the application:
-   ```sh
-   python main.py
-   ```
-
-## 🐳 Docker Setup
-
-1. Copy `.env.example` to `.env` and adjust `HOST_DATA_DIR` (the host folder you want indexed/searched) if needed:
+### Option 1: Docker + noVNC (Recommended)
+1. Copy the environment template:
    ```sh
    cp .env.example .env
    ```
-2. Build and start the stack (MySQL + PySide6 GUI + background file monitor):
+   *(Set `HOST_DATA_DIR` in `.env` to the host folder you want indexed.)*
+2. Build and start the containers:
    ```sh
    docker compose up --build -d
    ```
-3. Open the modern GUI in your browser via noVNC at `http://localhost:6080` (or via X11 if `DISPLAY` is forwarded).
+3. Open **http://localhost:6080/vnc.html?autoconnect=1&resize=scale** in your browser.
 
-See [CHANGELOG.md](CHANGELOG.md) for architecture details and shared context.
+### Option 2: Local Python Environment
+1. Create a Python 3.12 virtual environment and install dependencies:
+   ```sh
+   python -m venv .venv
+   # Windows PowerShell: .\.venv\Scripts\Activate.ps1
+   # Linux/macOS:        source .venv/bin/activate
+   pip install -r DeepSearch/requirements-local.txt
+   ```
+2. Start the background metadata monitor and GUI:
+   ```sh
+   python DeepSearch/services/filemonitor.py
+   python DeepSearch/main.py
+   ```
 
-## 💾 Download EXE
+### Option 3: Windows Beta Installer
+Run [installer/DeepSearch-Beta-Setup.bat](installer/DeepSearch-Beta-Setup.bat) to install **Deep Search (Beta)** with Desktop/Start Menu shortcuts, auto-started background monitoring, and Windows Add/Remove Programs uninstaller support.
 
-For Windows users, you can download the precompiled executable:
+---
 
-1. Visit the [Releases](https://github.com/nachiket624/deep-search-/releases) page.
-2. Download the latest `deep-search.exe` file.
-3. Run the `.exe` file to start using Deep Search without installing dependencies.
+## ⌨️ Keyboard Shortcuts
 
-## 🚀 Usage
+| Shortcut | Action |
+| :--- | :--- |
+| `Ctrl+Space` / `Ctrl+Alt+Space` | Open **Spotlight Search** |
+| `F7` | Open **Advanced Search** |
+| `Alt+P` | Toggle **Preview** pane |
+| `F5` | Refresh results |
+| `Ctrl+D` | Add search to **Bookmarks** |
+| `Ctrl+S` | Export results (CSV / JSON) |
 
-1. Launch the application.
-2. Enter the search query in the search bar.
-3. Apply filters if needed.
-4. View and analyze search results.
-
+---
 
 ## 🤝 Contributing
 
-Contributions are welcome! To contribute:
+Contributions, issues, and feature requests are welcome!
+1. Fork the repository
+2. Create a feature branch (`git checkout -b feat/my-feature`)
+3. Commit your changes (`git commit -m "feat: add my feature"`)
+4. Push to your branch (`git push origin feat/my-feature`)
+5. Open a Pull Request
 
-1. Fork the repository.
-2. Create a new branch: `git checkout -b feature-branch`
-3. Commit changes: `git commit -m 'Add new feature'`
-4. Push to branch: `git push origin feature-branch`
-5. Open a Pull Request.
+See [CHANGELOG.md](CHANGELOG.md) for detailed architecture notes and change history.
+
+---
 
 ## 📜 License
 
-This project is licensed under the MIT License. See `LICENSE` for more details.
+Licensed under the **MIT License**.
 
-## 📧 Contact
+## 📧 Maintainers
 
-For any issues or feature requests, please open an issue on GitHub or contact the development team at [Nachiket Parjane](mailto\:nachiket2424@gmail.com) and [Kartik Patare](mailto\:kartikpatare1823@gmail.com).
-
+- **Nachiket Parjane** — [nachiket2424@gmail.com](mailto:nachiket2424@gmail.com)
+- **Kartik Patare** — [kartikpatare1823@gmail.com](mailto:kartikpatare1823@gmail.com)
