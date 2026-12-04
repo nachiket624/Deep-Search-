@@ -12,6 +12,7 @@ from getpass import getpass
 import qdarktheme
 import qtawesome as qta
 from app.MainWindow import Ui_MainWindow
+from app.global_hotkey import GlobalCtrlDoubleSpaceListener
 from app.menu_actions import setup_all_menus
 from app.modern_theme import DEFAULT_THEME, apply_modern_theme, get_available_themes
 from app.spotlight import SpotlightDialog
@@ -147,6 +148,7 @@ class MainWindow(QtWidgets.QMainWindow, Ui_MainWindow):
         self.w = None
         self.w1 = None
         self.spotlight_dialog = None
+        self._force_quit = False
         self.setupUi(self)
         self.setWindowTitle("Deep Search")
         self.setWindowIcon(QIcon(os.path.join(basedir, 'assets', 'icon.png')))
@@ -159,6 +161,7 @@ class MainWindow(QtWidgets.QMainWindow, Ui_MainWindow):
         self._sync_timer.setInterval(500)
         self._sync_timer.timeout.connect(self._sync_if_db_changed)
         self._setup_spotlight_shortcuts()
+        self._setup_tray_icon()
         QtCore.QTimer.singleShot(0, self.post_ui_load)
         adjicon = qta.icon('ei.adjust-alt', color='#818cf8')
         self.advsearchbtn.setIcon(adjicon)
@@ -503,6 +506,10 @@ class MainWindow(QtWidgets.QMainWindow, Ui_MainWindow):
         if app is not None:
             app.installEventFilter(self)
 
+        self._global_hotkey = GlobalCtrlDoubleSpaceListener(self)
+        self._global_hotkey.triggered.connect(self.show_spotlight)
+        self._global_hotkey.start()
+
         for seq in ("Ctrl+K", "Ctrl+Alt+Space"):
             sc = QShortcut(QKeySequence(seq), self)
             sc.setContext(QtCore.Qt.ApplicationShortcut)
@@ -516,6 +523,59 @@ class MainWindow(QtWidgets.QMainWindow, Ui_MainWindow):
                 windll.user32.RegisterHotKey(int(self.winId()), 1, 0x0001 | 0x0002, 0x20)
             except Exception:
                 pass
+
+    def _setup_tray_icon(self):
+        if not QtWidgets.QSystemTrayIcon.isSystemTrayAvailable():
+            self.tray_icon = None
+            return
+        self.tray_icon = QtWidgets.QSystemTrayIcon(QIcon(os.path.join(basedir, "assets", "icon.png")), self)
+        self.tray_icon.setToolTip("Deep Search (Background Monitor & Spotlight Active)")
+        tray_menu = QtWidgets.QMenu(self)
+        open_act = QAction("Open Deep Search", self)
+        open_act.triggered.connect(self.restore_main_window)
+        spot_act = QAction("Spotlight Search (Ctrl + Space x2)", self)
+        spot_act.triggered.connect(self.show_spotlight)
+        exit_act = QAction("Exit", self)
+        exit_act.triggered.connect(self.quit_application)
+        tray_menu.addAction(open_act)
+        tray_menu.addAction(spot_act)
+        tray_menu.addSeparator()
+        tray_menu.addAction(exit_act)
+        self.tray_icon.setContextMenu(tray_menu)
+        self.tray_icon.activated.connect(
+            lambda reason: self.restore_main_window()
+            if reason == QtWidgets.QSystemTrayIcon.DoubleClick
+            else None
+        )
+        self.tray_icon.show()
+
+    def restore_main_window(self):
+        self.showNormal()
+        self.raise_()
+        self.activateWindow()
+
+    def quit_application(self):
+        self._force_quit = True
+        if hasattr(self, "_global_hotkey") and self._global_hotkey:
+            self._global_hotkey.stop()
+        if getattr(self, "tray_icon", None):
+            self.tray_icon.hide()
+        QtWidgets.QApplication.quit()
+
+    def closeEvent(self, event):
+        if not self._force_quit and getattr(self, "tray_icon", None) and self.tray_icon.isVisible():
+            event.ignore()
+            self.hide()
+            self.tray_icon.showMessage(
+                "Deep Search",
+                "Running in background. Press Ctrl + Space x2 for Spotlight.",
+                QtWidgets.QSystemTrayIcon.Information,
+                2000,
+            )
+            return
+        if hasattr(self, "_global_hotkey") and self._global_hotkey:
+            self._global_hotkey.stop()
+        super().closeEvent(event)
 
     def eventFilter(self, obj, event):
         if (

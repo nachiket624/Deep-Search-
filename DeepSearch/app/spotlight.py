@@ -137,15 +137,47 @@ class SpotlightDialog(QtWidgets.QDialog):
         parent = self.parentWidget()
         if parent:
             self.apply_theme(getattr(parent, "current_theme", DEFAULT_THEME))
-            geo = parent.frameGeometry()
-            x = geo.center().x() - self.width() // 2
-            y = geo.top() + 90
+            if parent.isVisible() and not parent.isMinimized():
+                geo = parent.frameGeometry()
+                x = geo.center().x() - self.width() // 2
+                y = geo.top() + 90
+            else:
+                screen = QtWidgets.QApplication.primaryScreen().availableGeometry()
+                x = screen.center().x() - self.width() // 2
+                y = screen.top() + 140
             self.move(x, y)
         self.show()
         self.raise_()
         self.activateWindow()
-        self.query_input.setFocus()
+        self._force_foreground()
+        self._focus_input()
+        QtCore.QTimer.singleShot(30, self._focus_input)
+
+    def _focus_input(self):
+        self.activateWindow()
+        self.query_input.setFocus(Qt.ActiveWindowFocusReason)
         self.query_input.selectAll()
+
+    def _force_foreground(self):
+        if os.name != "nt":
+            return
+        try:
+            import ctypes
+            user32 = ctypes.windll.user32
+            kernel32 = ctypes.windll.kernel32
+            hwnd = int(self.winId())
+            fg_hwnd = user32.GetForegroundWindow()
+            cur_tid = kernel32.GetCurrentThreadId()
+            fg_tid = user32.GetWindowThreadProcessId(fg_hwnd, None) if fg_hwnd else 0
+            if fg_tid and fg_tid != cur_tid:
+                user32.AttachThreadInput(fg_tid, cur_tid, True)
+                user32.SetForegroundWindow(hwnd)
+                user32.BringWindowToTop(hwnd)
+                user32.AttachThreadInput(fg_tid, cur_tid, False)
+            else:
+                user32.SetForegroundWindow(hwnd)
+        except Exception:
+            pass
 
     def eventFilter(self, obj, event):
         if obj is self.query_input and event.type() == QtCore.QEvent.KeyPress:

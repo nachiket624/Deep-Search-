@@ -61,7 +61,7 @@ def _build_file_menu(win):
     m.addAction(win.actionSettings)
     win.setup_theme_menu_into(m)
     m.addSeparator()
-    _add_action(m, "Exit", QtWidgets.QApplication.quit, "Ctrl+Q", parent=win)
+    _add_action(m, "Exit", win.quit_application, "Ctrl+Q", parent=win)
 
 
 def _build_edit_menu(win):
