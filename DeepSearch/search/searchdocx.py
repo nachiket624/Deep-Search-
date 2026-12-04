@@ -1,16 +1,18 @@
+import os
 from whoosh.index import open_dir
 from whoosh.qparser import QueryParser
 from dbconnection.db_utils import get_db_connection
 import logging
 
 logging.basicConfig(
-    filename='searchdocx.log',
+    filename=os.path.join(os.getenv("LOG_DIR", "."), 'searchdocx.log'),
     level=logging.INFO,
     format='%(asctime)s - %(levelname)s - %(message)s'
 )
 
 def search_files(query_str):
-    index_dir = r"./indexfiles/docx_index"
+    base_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    index_dir = os.path.join(os.getenv("INDEX_DIR", os.path.join(base_dir, "indexfiles")), "docx_index")
     results_list = []
 
     try:

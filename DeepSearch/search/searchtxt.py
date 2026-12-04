@@ -1,14 +1,16 @@
+import os
 from whoosh.index import open_dir
 from whoosh.qparser import QueryParser
 from dbconnection.db_utils import get_db_connection
 import logging
 logging.basicConfig(
-    filename='searctext.log',
+    filename=os.path.join(os.getenv("LOG_DIR", "."), 'searctext.log'),
     level=logging.INFO,
     format='%(asctime)s - %(levelname)s - %(message)s'
 )
 def search_files(query_str):
-    index_dir = r"./indexfiles/textindex"
+    base_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    index_dir = os.path.join(os.getenv("INDEX_DIR", os.path.join(base_dir, "indexfiles")), "textindex")
     results_list = []
 
     try:

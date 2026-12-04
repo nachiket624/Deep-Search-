@@ -16,9 +16,10 @@ schema = Schema(
     content_preview=TEXT(stored=True)
 )
 
-user_profile = os.environ.get("USERPROFILE", r"C:\Users\Default")
+user_profile = os.environ.get("USERPROFILE", os.path.expanduser("~"))
 appdata_path = os.path.join(user_profile, "AppData")
-index_dir = r"..\indexfiles\pdf_index"
+INDEX_ROOT = os.getenv("INDEX_DIR", os.path.join(parent_dir, "indexfiles"))
+index_dir = os.path.join(INDEX_ROOT, "pdf_index")
 
 # Get excluded directories
 def get_excluded_dirs():
@@ -30,7 +31,7 @@ def get_excluded_dirs():
         index_dir,  # root of index dir
         appdata_path
     ]
-    return dirs
+    return [os.path.abspath(os.path.normpath(d)).lower() for d in dirs if d]
 
 # Check if path is excluded
 def is_excluded_path(path):

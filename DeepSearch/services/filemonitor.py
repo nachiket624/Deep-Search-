@@ -22,7 +22,7 @@ from core.indexdoc import add_doc_to_index as add_doc, update_doc_in_index as up
 from core.indexpdf import add_pdf_to_index as add_pdf, update_pdf_in_index as update_pdf, remove_pdf_from_index as remove_pdf
 
 # --- Log file maintenance ---
-LOG_FILE = 'deepsearchapp.log'
+LOG_FILE = os.path.join(os.getenv('LOG_DIR', '.'), 'deepsearchapp.log')
 MAX_LOG_SIZE_MB = 20
 
 if os.path.exists(LOG_FILE) and os.path.getsize(LOG_FILE) > MAX_LOG_SIZE_MB * 1024 * 1024:
@@ -36,6 +36,7 @@ logging.basicConfig(
 
 # --- DB Update Function ---
 def update_file_record(filepath):
+    conn = None
     try:
         conn = get_db_connection()
         cursor = conn.cursor()
@@ -116,6 +117,9 @@ class FileEventHandler(FileSystemEventHandler):
 
 # --- Get Internal Drives ---
 def get_internal_drives():
+    watch_dirs = os.getenv("WATCH_DIRS")
+    if watch_dirs:
+        return [d.strip() for d in watch_dirs.split(os.pathsep) if d.strip() and os.path.isdir(d.strip())]
     drives = []
     partitions = psutil.disk_partitions(all=False)
     for p in partitions:

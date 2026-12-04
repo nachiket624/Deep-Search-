@@ -1,0 +1,15 @@
+.git
+.venv
+__pycache__
+*.pyc
+*.pyo
+*.log
+*.key
+*.json
+.env
+DesingFiles
+dist
+build
+*.spec
+DeepSearch/indexfiles
+DeepSearch/test.py

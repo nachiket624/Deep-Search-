@@ -17,9 +17,10 @@ schema = Schema(
     content_preview=TEXT(stored=True)
 )
 
-user_profile = os.environ.get("USERPROFILE", r"C:\Users\Default")
+user_profile = os.environ.get("USERPROFILE", os.path.expanduser("~"))
 appdata_path = os.path.join(user_profile, "AppData")
-index_dir = os.path.abspath(r"..\indexfiles\docx_index")
+INDEX_ROOT = os.getenv("INDEX_DIR", os.path.join(parent_dir, "indexfiles"))
+index_dir = os.path.abspath(os.path.join(INDEX_ROOT, "docx_index"))
 
 EXCLUDED_DIRS = [
     os.environ.get("ProgramFiles", r"C:\Program Files"),

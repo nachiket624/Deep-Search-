@@ -14,19 +14,20 @@ schema = Schema(
     filepath=ID(stored=True, unique=True),
     content_preview=TEXT(stored=True)
 )
-user_profile = os.environ.get("USERPROFILE", "C:\\Users\\Default")
+user_profile = os.environ.get("USERPROFILE", os.path.expanduser("~"))
 appdata_path = os.path.join(user_profile, "AppData")
-index_dir = "..\indexfiles\textindex"
+INDEX_ROOT = os.getenv("INDEX_DIR", os.path.join(parent_dir, "indexfiles"))
+index_dir = os.path.join(INDEX_ROOT, "textindex")
 def get_excluded_dirs():
     dirs = [
-        os.environ.get("ProgramFiles", "C:\Program Files"),
-        os.environ.get("ProgramFiles(x86)", "C:\Program Files (x86)"),
-        "C:\Windows",
-        "C:\PerfLogs",
+        os.environ.get("ProgramFiles", r"C:\Program Files"),
+        os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)"),
+        r"C:\Windows",
+        r"C:\PerfLogs",
         index_dir,  # root of index dir
         appdata_path
     ]
-    return dirs
+    return [os.path.abspath(os.path.normpath(d)).lower() for d in dirs if d]
 
 def is_excluded_path(path):
     norm_path = os.path.abspath(os.path.normpath(path)).lower()
@@ -171,7 +172,7 @@ def add_file_to_index(file_path):
     except Exception as e:
         print(f"❌ Failed to add {file_path}: {e}")
 
-def update_file_in_index(file_path, index_dir=r"..\indexfiles\textindex"):
+def update_file_in_index(file_path, index_dir=index_dir):
     try:
         if not file_path.lower().endswith('.txt'):
             print(f"⛔ Skipping non-txt file: {file_path}")

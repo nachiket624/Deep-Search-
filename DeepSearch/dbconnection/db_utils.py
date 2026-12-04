@@ -8,12 +8,13 @@ from getpass import getpass
 import logging
 import json
 
-CONFIG_FILE = "config.json"
-KEY_FILE = "secret.key"
+HOME_DIR = os.path.expanduser("~")
+CONFIG_FILE = os.getenv("DEEPSEARCH_CONFIG_FILE", os.path.join(HOME_DIR, ".myapp_config.json"))
+KEY_FILE = os.getenv("DEEPSEARCH_KEY_FILE", os.path.join(HOME_DIR, ".myapp_key.key"))
 MAX_LOG_SIZE_MB = 20
-LOG_FILE = "deepsearchapp.log"
-DB_HOST = "localhost"
-DB_NAME = "dbdeepsearch"
+DB_HOST = os.getenv("DB_HOST", "localhost")
+DB_PORT = int(os.getenv("DB_PORT", "3306"))
+DB_NAME = os.getenv("DB_NAME", "dbdeepsearch")
 
 
 ALLOWED_EXTENSIONS = {
@@ -28,8 +29,9 @@ ALLOWED_EXTENSIONS = {
 
 MAX_LOG_SIZE_MB = 5
 
-# Use user-writable location
-LOG_DIR = os.path.join(os.getenv('APPDATA'), 'NexaTech', 'Deep Search')
+# Use user-writable location (cross-platform: Windows APPDATA, Linux/Docker HOME or LOG_DIR)
+_base_log_dir = os.getenv('APPDATA') or os.path.join(HOME_DIR, '.local', 'share')
+LOG_DIR = os.getenv('LOG_DIR') or os.path.join(_base_log_dir, 'NexaTech', 'Deep Search')
 os.makedirs(LOG_DIR, exist_ok=True)
 
 LOG_FILE = os.path.join(LOG_DIR, 'deepsearchapp.log')
@@ -63,9 +65,17 @@ def decrypt(token, fernet):
 
 
 def load_credentials():
+    env_user = os.getenv("DB_USER")
+    env_password = os.getenv("DB_PASSWORD")
+    if env_user and env_password is not None:
+        return env_user, env_password
+
+    if not os.path.exists(CONFIG_FILE):
+        return None, None
+
     key = load_or_create_key()
     fernet = Fernet(key)
-    
+
     with open(CONFIG_FILE, "r") as f:
         data = json.load(f)
     try:
@@ -74,20 +84,23 @@ def load_credentials():
         return username, password
     except Exception:
         logging.error("Failed to decrypt credentials. Re-entering...")
-
-    
+        return None, None
 
 
 def get_db_connection(use_database=True):
     try:
         username, password = load_credentials()
+        if not username:
+            logging.error("No database credentials configured.")
+            return None
         config = {
-            "host": DB_HOST,
+            "host": os.getenv("DB_HOST", DB_HOST),
+            "port": int(os.getenv("DB_PORT", DB_PORT)),
             "user": username,
             "password": password,
         }
         if use_database:
-            config["database"] = DB_NAME
+            config["database"] = os.getenv("DB_NAME", DB_NAME)
         return mysql.connector.connect(**config)
     except mysql.connector.Error as err:
         logging.error(f"DB Connection Error: {err}")

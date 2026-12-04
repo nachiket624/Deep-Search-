@@ -37,6 +37,20 @@ Ensure you have the following installed on your system:
    python main.py
    ```
 
+## 🐳 Docker Setup
+
+1. Copy `.env.example` to `.env` and adjust `HOST_DATA_DIR` (the host folder you want indexed/searched) if needed:
+   ```sh
+   cp .env.example .env
+   ```
+2. Build and start the stack (MySQL + PySide6 GUI + background file monitor):
+   ```sh
+   docker compose up --build -d
+   ```
+3. Open the modern GUI in your browser via noVNC at `http://localhost:6080` (or via X11 if `DISPLAY` is forwarded).
+
+See [CHANGELOG.md](CHANGELOG.md) for architecture details and shared context.
+
 ## 💾 Download EXE
 
 For Windows users, you can download the precompiled executable:

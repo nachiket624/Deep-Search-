@@ -46,13 +46,15 @@ def check_existing_records():
     conn.close()
 
 def main():
-    directory = "C:/"
-    if not os.path.isdir(directory):
-        print("Invalid directory path!")
+    raw_dirs = os.getenv("WATCH_DIRS", "C:/" if os.name == "nt" else "/data")
+    directories = [d.strip() for d in raw_dirs.split(os.pathsep) if d.strip() and os.path.isdir(d.strip())]
+    if not directories:
+        print(f"Invalid directory path: {raw_dirs}")
         return
     create_database_if_not_exists()
     create_table()
-    scan_directory(directory)
+    for directory in directories:
+        scan_directory(directory)
     check_existing_records()
     print("Indexing complete.")
 

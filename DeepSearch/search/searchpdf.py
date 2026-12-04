@@ -1,9 +1,11 @@
+import os
 from whoosh.index import open_dir
 from whoosh.qparser import QueryParser
 from whoosh.writing import AsyncWriter
 from dbconnection.db_utils import get_db_connection
 
 def file_exists_in_db(filepath):
+    conn = None
     try:
         conn = get_db_connection()
         cursor = conn.cursor()
@@ -18,7 +20,8 @@ def file_exists_in_db(filepath):
             conn.close()
 
 def search_files(query_str):
-    index_dir = r"./indexfiles/pdf_index"
+    base_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    index_dir = os.path.join(os.getenv("INDEX_DIR", os.path.join(base_dir, "indexfiles")), "pdf_index")
     results_list = []
 
     try:
