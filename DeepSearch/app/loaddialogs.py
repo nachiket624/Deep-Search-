@@ -3,10 +3,10 @@ from PySide6.QtWidgets import *
 from app import advsearch, textresult
 from PySide6.QtWidgets import QTableWidgetItem,QFileDialog
 import qtawesome as qta
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QDate, Qt
 from dotenv import load_dotenv
 import os
-from search import searchtxt,searchdocx,searchpdf
+from search import document_search
 from app import advancesearch 
 import subprocess
 import platform
@@ -26,15 +26,12 @@ class LoadTextResult(QtWidgets.QDialog, textresult.Ui_Dialog):
             Qt.WindowMinMaxButtonsHint |
             Qt.WindowCloseButtonHint
         )
-        self.setWindowTitle("Text Matech") 
+        self.setWindowTitle("Text Search Results") 
         self.tableWidget.cellClicked.connect(self.open_path_in_explorer)
         self.display_search_phrase(phrase)
 
     def display_search_phrase(self, phrase):
-        docdata = searchdocx.search_files(phrase)
-        pdfdata = searchpdf.search_files(phrase)
-        txtdata = searchtxt.search_files(phrase)
-        data = docdata + pdfdata + txtdata
+        data = document_search.search_documents(phrase, limit=50)
         self.tableWidget.setWordWrap(True)
         self.tableWidget.setRowCount(len(data))
         self.tableWidget.setColumnCount(3)  
@@ -77,7 +74,7 @@ class LoadAdvSearchResult(QtWidgets.QDialog, textresult.Ui_Dialog):
             Qt.WindowMinMaxButtonsHint |
             Qt.WindowCloseButtonHint
         )
-        self.setWindowTitle("Advance File Search")
+        self.setWindowTitle("Advanced Search Results")
         self.tableWidget.cellClicked.connect(self.open_path_in_explorer)
         self.tablestyle()
         self.update_table(data)
@@ -122,23 +119,52 @@ class LoadAdvSearch(QtWidgets.QDialog, advsearch.Ui_Dialog):
         self.showresult = textresult.Ui_Dialog
         self.w = None
         self.setupUi(self)
-        self.setWindowTitle("Adavance Search")
-        browsefile_icon = qta.icon('ph.folder-notch-open-fill', color="yellow")
+        self.setWindowTitle("Advanced Search")
+        browsefile_icon = qta.icon('ph.folder-notch-open-fill', color="#fbbf24")
         self.digadvborwesfile.setIcon(browsefile_icon)
+        self.digadvborwesfile.setText(" Browse")
         self.digadvborwesfile.clicked.connect(self.select_folder)
-        search_icon = qta.icon('fa5s.search', color='green')
+        search_icon = qta.icon('fa5s.search', color='#ffffff')
         self.digadvsearchbtn.setIcon(search_icon)
+        self.digadvsearchbtn.setText(" Search")
         self.serchphrasebtn.setIcon(search_icon)
         self.serchphrasebtn.clicked.connect(self.TextSearch)
-        cancel_icon = qta.icon('mdi.cancel', color='red')
+        cancel_icon = qta.icon('mdi.cancel', color='#ef4444')
         self.digadvcancelbtn.setIcon(cancel_icon)
+        self.digadvcancelbtn.setText(" Cancel")
         self.phraseinput.textEdited.connect(self.checkserchcondition)
         if self.filenameinput.textChanged:
             self.phraseinput.setDisabled(False)
             self.serchphrasebtn.setDisabled(False)
-        self.digadvcancelbtn.clicked.connect(self.closeadvsearch)  
+        self.digadvcancelbtn.clicked.connect(self.closeadvsearch)
         self.digadvsearchbtn.clicked.connect(self.filesearch)
-        self.fileextationinput.addItems(EXTENSION_GROUPS)
+
+        # Sensible defaults, placeholders, and typo fixes
+        extensions = ["All Extensions"] + sorted(ext for ext in EXTENSION_GROUPS if ext)
+        self.fileextationinput.clear()
+        self.fileextationinput.addItems(extensions)
+        self.filenameinput.setPlaceholderText("e.g. report, budget, invoice")
+        self.allthisword.setPlaceholderText("All of these words in filename...")
+        self.excludewords.setPlaceholderText("Exclude filenames containing...")
+        self.phraseinput.setPlaceholderText("Full-text content search (PDF, Word, Excel, PPT, TXT)...")
+        self.filepathinput.setPlaceholderText("Any folder (or click Browse...)")
+
+        self.startdate.setDisplayFormat("yyyy-MM-dd")
+        self.enddate.setDisplayFormat("yyyy-MM-dd")
+        self.startdate.setDate(QDate(2020, 1, 1))
+        self.enddate.setDate(QDate.currentDate())
+
+        self.fileminsize.setSpecialValueText("0 (Any)")
+        self.filemaxsize.setSuffix(" B")
+
+        self.label_3.setText("All These Words:")
+        self.label_5.setText("Located In:")
+        self.filemachcase.setText("Match Case")
+        self.filematchwholeword.setText("Match Whole Words")
+        self.filematchdiacribcs.setText("Match Diacritics")
+        self.fileexactphrasematchcase.setText("Match Case")
+        self.fileexactmactchwholeword.setText("Match Whole Words")
+        self.fileexactmatchdiacribcs.setText("Match Diacritics")
     
     def select_folder(self):
         folder_path = QFileDialog.getExistingDirectory(self, "Select Folder")
@@ -148,13 +174,15 @@ class LoadAdvSearch(QtWidgets.QDialog, advsearch.Ui_Dialog):
     def filesearch(self):
         name_pattern = self.filenameinput.text()
         file_type = self.fileextationinput.currentText()
+        if file_type == "All Extensions":
+            file_type = ""
         folderpath = self.filepathinput.text()
         # inludesubfolder = self.includesubfolder.isChecked()
         # print(inludesubfolder)
         start_date = self.startdate.text()
         end_date = self.enddate.text()
-        min_size = self.fileminsize.text()
-        max_size = self.filemaxsize.text()
+        min_size = str(self.fileminsize.value())
+        max_size = str(self.filemaxsize.value())
         allthisword = self.allthisword.text()
         match_case = self.filemachcase.isChecked()
         match_whole_word = self.filematchwholeword.isChecked()
