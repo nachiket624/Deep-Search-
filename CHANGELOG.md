@@ -49,6 +49,15 @@ This document records all changes, architectural decisions, environment contract
 - **`docker-compose.yml`, `entrypoint.sh`, `Dockerfile`, `.env.example`**:
   - Removed the `db` (`mysql:8.0`) container; `app` and `monitor` now share the `db_data:/app/db` volume.
 
+### 5. Live Sync, Folder Monitoring, Spotlight Search & Beta Installer
+- **`DeepSearch/app/spotlight.py`** *(new)* & **`DeepSearch/main.py`**:
+  - Added `SpotlightDialog` floating search overlay triggered via `Ctrl+Space`, `Ctrl+Alt+Space` (global Windows hotkey + Qt shortcut), or `Search -> Spotlight Search...`.
+  - Added 500ms live DB fingerprint sync (`_sync_if_db_changed()`) and numeric `Size` sorting (`Qt.EditRole`).
+- **`DeepSearch/services/filemonitor.py`**:
+  - Added directory indexing (`type = 'folder'`), recursive delete/move handling, `SKIP_DIR_NAMES` filtering, and `WATCH_POLLING` (`PollingObserver(timeout=0.5)`).
+- **`installer/`** *(new)*:
+  - Added `DeepSearch-Beta-Setup.bat`, `install_beta.ps1`, `Uninstall-DeepSearch-Beta.bat`, `uninstall_beta.ps1`, and `deepsearch_beta.iss` (`v0.2.0-beta`) with Desktop/Start Menu shortcuts, Windows Uninstall registry entry, and auto-started background monitor.
+
 ---
 
 ## Shared Architecture & Context for Future Models
