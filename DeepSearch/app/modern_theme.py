@@ -153,13 +153,20 @@ QMenu::separator {{
     margin: 4px 8px;
 }}
 
-QLineEdit, QDateEdit, QSpinBox, QComboBox {{
+QLineEdit, QDateEdit, QSpinBox, QComboBox, QTextEdit, QPlainTextEdit, QListWidget {{
     background-color: {p['surface']};
     color: {p['text']};
     border: 1px solid {p['border']};
     border-radius: 8px;
     padding: 8px 12px;
     selection-background-color: {p['accent']};
+    selection-color: #ffffff;
+}}
+
+QFrame#richPreviewPane {{
+    background-color: {p['surface_alt']};
+    border: 1px solid {p['border']};
+    border-radius: 10px;
 }}
 
 QLineEdit:focus, QDateEdit:focus, QSpinBox:focus, QComboBox:focus {{

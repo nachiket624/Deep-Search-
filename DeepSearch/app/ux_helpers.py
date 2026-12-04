@@ -127,6 +127,7 @@ class RichPreviewPane(QtWidgets.QFrame):
 
     def __init__(self, parent=None):
         super().__init__(parent)
+        self.setObjectName("richPreviewPane")
         self.setMinimumWidth(220)
         layout = QtWidgets.QVBoxLayout(self)
         layout.setContentsMargins(12, 12, 12, 12)
