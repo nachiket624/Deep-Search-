@@ -1,123 +1,145 @@
-import mysql.connector
-import os
-import logging
-from datetime import datetime
-from dbconnection.db_utils import ALLOWED_EXTENSIONS,get_db_connection
+"""SQLite query builder for Advanced Search dialog."""
 
-# Configure logging
+import logging
+import os
+from datetime import datetime
+from dbconnection.db_utils import get_db_connection
+
 logging.basicConfig(level=logging.ERROR, format="%(asctime)s - %(levelname)s - %(message)s")
 
+
 def validate_date(date_str):
-    """Validates and converts a date string to a date object."""
+    """Validate and convert a YYYY-MM-DD date string to a date object."""
     if not date_str:
         return None
     try:
         return datetime.strptime(date_str, "%Y-%m-%d").date()
     except ValueError:
-        print(f"Invalid date format: {date_str}. Expected YYYY-MM-DD.")
         return None
 
-def fetch_data(name_pattern=None, file_type=None, start_date=None, end_date=None, 
-               min_size=None, max_size=None,allthisword =None ,match_case=False, match_whole_word=False, 
-               match_diacritics=False, exclude_words=None, 
-               match_case_exclude=False, match_whole_word_exclude=False, match_diacritics_exclude=False,
-               folder_path=None):
-    try:
-        # Establish the connection
-        conn = get_db_connection()
-        cursor = conn.cursor()
 
-        # Base query and values list
-        conditions = ["1=1"]  
+def _glob_escape(text: str) -> str:
+    return text.replace("[", "[[]").replace("*", "[*]").replace("?", "[?]")
+
+
+def fetch_data(
+    name_pattern=None,
+    file_type=None,
+    start_date=None,
+    end_date=None,
+    min_size=None,
+    max_size=None,
+    allthisword=None,
+    match_case=False,
+    match_whole_word=False,
+    match_diacritics=False,
+    exclude_words=None,
+    match_case_exclude=False,
+    match_whole_word_exclude=False,
+    match_diacritics_exclude=False,
+    folder_path=None,
+):
+    """Fetch file metadata records matching the advanced search criteria."""
+    conn = get_db_connection()
+    if conn is None:
+        return []
+
+    try:
+        cursor = conn.cursor()
+        conditions = ["1=1"]
         values = []
 
-        # Handle folder path filtering
         if folder_path:
-            print(folder_path)
-            normalized_path = folder_path.replace("/", "\\").lower().strip("\\")
-            parts = [part for part in normalized_path.split("\\") if part]
-            if parts:
-                like_pattern = parts[0] + "%" + "%".join(parts[1:]) + "%"
-                conditions.append("LOWER(path) LIKE %s")
-                values.append(like_pattern)
+            normalized_path = os.path.normpath(folder_path).lower().strip("/\\")
+            if normalized_path:
+                conditions.append("LOWER(path) LIKE ?")
+                values.append(f"%{normalized_path}%")
 
-        # Handle name pattern matching
         if name_pattern:
-            collation = "BINARY" if match_case or match_diacritics else "utf8mb4_general_ci"
-            if match_whole_word:
-                conditions.append(f"name = %s COLLATE {collation}")
-                values.append(name_pattern)
+            if match_case or match_diacritics:
+                if match_whole_word:
+                    conditions.append("name = ?")
+                    values.append(name_pattern)
+                else:
+                    conditions.append("name GLOB ?")
+                    values.append(f"*{_glob_escape(name_pattern)}*")
             else:
-                conditions.append(f"name LIKE %s COLLATE {collation}")
-                values.append(f"%{name_pattern}%")
+                if match_whole_word:
+                    conditions.append("LOWER(name) = LOWER(?)")
+                    values.append(name_pattern)
+                else:
+                    conditions.append("LOWER(name) LIKE LOWER(?)")
+                    values.append(f"%{name_pattern}%")
 
         if allthisword:
-            if match_case or match_diacritics:
-                collation = "utf8mb4_bin"  # Case & diacritic sensitive
-            else:
-                collation = "utf8mb4_general_ci"  # Case & diacritic insensitive
+            words = allthisword.split() if isinstance(allthisword, str) else [allthisword]
+            for word in words:
+                if match_case or match_diacritics:
+                    if match_whole_word:
+                        conditions.append("name = ?")
+                        values.append(word)
+                    else:
+                        conditions.append("name GLOB ?")
+                        values.append(f"*{_glob_escape(word)}*")
+                else:
+                    if match_whole_word:
+                        conditions.append("LOWER(name) = LOWER(?)")
+                        values.append(word)
+                    else:
+                        conditions.append("LOWER(name) LIKE LOWER(?)")
+                        values.append(f"%{word}%")
 
-            if match_whole_word:
-                # Exact word match
-                conditions.append(f"name COLLATE {collation} = %s")
-                values.append(allthisword)
-            else:
-                # Partial word match
-                conditions.append(f"name COLLATE {collation} LIKE %s")
-                values.append(f"%{allthisword}%")
-
-                
         if file_type:
-            conditions.append("type = %s")
-            values.append(file_type)
+            conditions.append("type = ?")
+            values.append(file_type.lower())
 
-        # Filter by modification date
         if start_date and end_date:
-            conditions.append("modification_time BETWEEN %s AND %s")
-            values.extend([start_date, end_date])
+            conditions.append("modification_time BETWEEN ? AND ?")
+            values.extend([f"{start_date} 00:00:00", f"{end_date} 23:59:59"])
         elif start_date:
-            conditions.append("modification_time >= %s")
-            values.append(start_date)
+            conditions.append("modification_time >= ?")
+            values.append(f"{start_date} 00:00:00")
         elif end_date:
-            conditions.append("modification_time <= %s")
-            values.append(end_date)
+            conditions.append("modification_time <= ?")
+            values.append(f"{end_date} 23:59:59")
 
-        # Filter by file size
-        if min_size is not None and max_size is not None:
-            conditions.append("size BETWEEN %s AND %s")
-            values.extend([min_size, max_size])
-        elif min_size is not None:
-            conditions.append("size >= %s")
-            values.append(min_size)
-        elif max_size is not None:
-            conditions.append("size <= %s")
-            values.append(max_size)
+        min_val = int(min_size) if str(min_size).isdigit() else None
+        max_val = int(max_size) if str(max_size).isdigit() else None
+        if min_val is not None and max_val is not None:
+            conditions.append("size BETWEEN ? AND ?")
+            values.extend([min_val, max_val])
+        elif min_val is not None:
+            conditions.append("size >= ?")
+            values.append(min_val)
+        elif max_val is not None:
+            conditions.append("size <= ?")
+            values.append(max_val)
 
-        # Exclude words from filename
         if exclude_words:
-            for word in exclude_words:
+            words = exclude_words.split() if isinstance(exclude_words, str) else list(exclude_words)
+            for word in words:
                 if match_case_exclude or match_diacritics_exclude:
-                    collation_exclude = "utf8mb4_bin"  # Case & diacritic sensitive
+                    if match_whole_word_exclude:
+                        conditions.append("name != ?")
+                        values.append(word)
+                    else:
+                        conditions.append("name NOT GLOB ?")
+                        values.append(f"*{_glob_escape(word)}*")
                 else:
-                    collation_exclude = "utf8mb4_general_ci"  # Insensitive
-
-                if match_whole_word_exclude:
-                    conditions.append(f"name COLLATE {collation_exclude} != %s")
-                    values.append(word)
-                else:
-                    conditions.append(f"name COLLATE {collation_exclude} NOT LIKE %s")
-                    values.append(f"%{word}%")
+                    if match_whole_word_exclude:
+                        conditions.append("LOWER(name) != LOWER(?)")
+                        values.append(word)
+                    else:
+                        conditions.append("LOWER(name) NOT LIKE LOWER(?)")
+                        values.append(f"%{word}%")
 
         query = "SELECT id, name, path, type, modification_time, size FROM files WHERE " + " AND ".join(conditions)
-        cursor.execute(query, values)
-        results = [list(row) for row in cursor.fetchall()]  # Convert tuples to lists
-
-        # Close resources
+        cursor.execute(query, tuple(values))
+        results = [list(row) for row in cursor.fetchall()]
         cursor.close()
-        conn.close()
-
-        return results  
-
-    except mysql.connector.Error as e:
+        return results
+    except Exception:
         logging.error("Database error occurred", exc_info=True)
         return []
+    finally:
+        conn.close()

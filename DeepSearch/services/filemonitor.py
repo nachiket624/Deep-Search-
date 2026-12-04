@@ -7,6 +7,7 @@ import time
 import logging
 from datetime import datetime
 from watchdog.observers import Observer
+from watchdog.observers.polling import PollingObserver
 from watchdog.events import FileSystemEventHandler
 import psutil  # <-- NEW IMPORT
 
@@ -17,9 +18,11 @@ from dbconnection.db_utils import (
     get_db_connection,
     formatdate
 )
-from core.indextxt import add_file_to_index as add_txt, update_file_in_index as update_txt, remove_file_from_index as remove_txt
-from core.indexdoc import add_doc_to_index as add_doc, update_doc_in_index as update_doc, remove_doc_from_index as remove_doc
-from core.indexpdf import add_pdf_to_index as add_pdf, update_pdf_in_index as update_pdf, remove_pdf_from_index as remove_pdf
+from core.index_manager import (
+    add_document_to_index,
+    remove_document_from_index,
+    update_document_in_index,
+)
 
 # --- Log file maintenance ---
 LOG_FILE = os.path.join(os.getenv('LOG_DIR', '.'), 'deepsearchapp.log')
@@ -34,59 +37,56 @@ logging.basicConfig(
     format='%(asctime)s - %(levelname)s - %(message)s'
 )
 
-# --- DB Update Function ---
+# --- DB Update Function (Metadata Only) ---
 def update_file_record(filepath):
     conn = None
     try:
         conn = get_db_connection()
+        if conn is None:
+            return
         cursor = conn.cursor()
         if os.path.exists(filepath):
             file = os.path.basename(filepath)
             file_extension = os.path.splitext(file)[1].lower()
             if file_extension in ALLOWED_EXTENSIONS:
-                modification_time = os.path.getmtime(filepath)
-                modification_time = formatdate(modification_time)
+                modification_time = formatdate(os.path.getmtime(filepath))
                 size = os.path.getsize(filepath)
-                cursor.execute("""
+                cursor.execute(
+                    """
                     INSERT INTO files (name, path, type, modification_time, size)
-                    VALUES (%s, %s, %s, %s, %s)
-                    ON DUPLICATE KEY UPDATE name=%s, modification_time=%s, size=%s
-                """, (file, filepath, file_extension, modification_time, size, file, modification_time, size))
+                    VALUES (?, ?, ?, ?, ?)
+                    ON CONFLICT(path) DO UPDATE SET
+                        name = excluded.name,
+                        type = excluded.type,
+                        modification_time = excluded.modification_time,
+                        size = excluded.size,
+                        updated_at = CURRENT_TIMESTAMP
+                    """,
+                    (file, filepath, file_extension, modification_time, size),
+                )
                 logging.info(f"Indexed/Updated: {filepath}")
         else:
-            cursor.execute("DELETE FROM files WHERE path = %s", (filepath,))
+            cursor.execute("DELETE FROM files WHERE path = ?", (filepath,))
             logging.info(f"Deleted from DB: {filepath}")
         conn.commit()
-    except Exception as e:
+    except Exception:
         logging.exception(f"Error updating record for file: {filepath}")
     finally:
         if conn:
             conn.close()
 
-# --- File Indexing Dispatcher ---
+
 def handle_indexing(file_path, action):
-    ext = os.path.splitext(file_path)[1].lower()
-    if ext == ".txt":
-        if action == "add":
-            add_txt(file_path)
-        elif action == "update":
-            update_txt(file_path)
-        elif action == "remove":
-            remove_txt(file_path)
-    elif ext in [".doc", ".docx"]:
-        if action == "add":
-            add_doc(file_path)
-        elif action == "update":
-            update_doc(file_path)
-        elif action == "remove":
-            remove_doc(file_path)
-    elif ext == ".pdf":
-        if action == "add":
-            add_pdf(file_path)
-        elif action == "update":
-            update_pdf(file_path)
-        elif action == "remove":
-            remove_pdf(file_path)
+    """Metadata-only mode: file content indexing is disabled."""
+    return
+
+
+def initial_metadata_scan(directories):
+    """Ensure existing files in watched directories are present in SQLite."""
+    for directory in directories:
+        for root, _, files in os.walk(directory):
+            for fname in files:
+                update_file_record(os.path.join(root, fname))
 
 # --- Watchdog Event Handler ---
 class FileEventHandler(FileSystemEventHandler):
@@ -111,9 +111,8 @@ class FileEventHandler(FileSystemEventHandler):
     def on_moved(self, event):
         if not event.is_directory:
             logging.info(f"File moved from {event.src_path} to {event.dest_path}")
-            handle_indexing(event.src_path, "remove")
+            update_file_record(event.src_path)
             update_file_record(event.dest_path)
-            handle_indexing(event.dest_path, "add")
 
 # --- Get Internal Drives ---
 def get_internal_drives():
@@ -136,12 +135,15 @@ def main():
 
     create_database_if_not_exists()
     create_table()
+    initial_metadata_scan(drives)
 
+    use_polling = os.getenv("WATCH_POLLING", "").lower() in ("1", "true", "yes")
+    observer_cls = PollingObserver if use_polling else Observer
     observers = []
     for drive in drives:
-        logging.info(f"Monitoring started on: {drive}")
+        logging.info(f"Monitoring started on: {drive} (polling={use_polling})")
         event_handler = FileEventHandler()
-        observer = Observer()
+        observer = observer_cls()
         observer.schedule(event_handler, drive, recursive=True)
         observer.start()
         observers.append(observer)

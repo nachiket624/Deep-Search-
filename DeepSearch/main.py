@@ -1,24 +1,33 @@
 from PySide6 import QtWidgets
 from PySide6 import QtCore
-from PySide6.QtGui import QIcon
+from PySide6.QtGui import QAction, QActionGroup, QIcon
 from PySide6.QtWidgets import *
 import sys
 import os
 import json
+import re
 from getpass import getpass
-from cryptography.fernet import Fernet
 # from qt_material import apply_stylesheet
 import qdarktheme
 import qtawesome as qta
 from app.MainWindow import Ui_MainWindow
-from app.modern_theme import apply_modern_theme
+from app.menu_actions import setup_all_menus
+from app.modern_theme import DEFAULT_THEME, apply_modern_theme, get_available_themes
 import app.loaddialogs as loaddialogs
-from dbconnection.db_utils import ALLOWED_EXTENSIONS, get_db_connection
+from dbconnection.db_utils import ALLOWED_EXTENSIONS, create_table, get_db_connection
 
-EXTENSION_GROUPS = ALLOWED_EXTENSIONS
+EXTENSION_GROUPS = {
+    "Audio": {".mp3", ".wav", ".flac", ".aac", ".ogg", ".wma", ".m4a", ".alac"},
+    "Document": {".doc", ".docx", ".pdf", ".txt", ".xlsx", ".xls", ".ppt", ".pptx", ".odt", ".rtf"},
+    "Picture": {".jpg", ".jpeg", ".png", ".gif", ".bmp", ".tiff", ".svg", ".webp"},
+    "Video": {".mp4", ".mkv", ".mov", ".avi", ".flv", ".wmv", ".webm", ".mpeg"},
+    "Executable": {".exe", ".bat", ".sh", ".app", ".msi"},
+    "Compressed": {".zip", ".rar", ".7z", ".tar", ".gz", ".bz2", ".xz", ".iso"},
+}
 HOME_DIR = os.path.expanduser("~")
 CONFIG_FILE = os.path.join(HOME_DIR, ".myapp_config.json")
 KEY_FILE = os.path.join(HOME_DIR, ".myapp_key.key")
+THEME_FILE = os.path.join(HOME_DIR, ".myapp_theme.json")
 MAX_LOG_SIZE_MB = 20
 LOG_FILE = os.path.join(os.getenv("LOG_DIR", "."), "deepsearchapp.log")
 DB_HOST = os.getenv("DB_HOST", "localhost")
@@ -47,30 +56,69 @@ def fetch_all_files():
         conn.close()
         return data
     
-def search_files_in_db(filename, filetypes=None):
-    conn = get_db_connection()
-    if filetypes: 
-        typelist = {ext for ft in filetypes if ft in EXTENSION_GROUPS for ext in EXTENSION_GROUPS[ft]}
-    else: 
-        typelist = set()
-    type_conditions = ', '.join(f"'{ext}'" for ext in typelist)
+def search_files_in_db(
+    filename="",
+    filetypes=None,
+    match_case=False,
+    match_whole_word=False,
+    match_path=False,
+    enable_regex=False,
+):
+    """Query indexed files with category, case, whole-word, path, and regex filters."""
+    conn = get_db_connection(use_database=True)
+    if not conn:
+        return []
 
-    if conn:
-        cursor = conn.cursor(dictionary=True)
-        if typelist: 
-            query = f"""
-                SELECT name, path, type, modification_time, size 
-                FROM files 
-                WHERE name LIKE %s AND type IN ({type_conditions})
-            """
-            cursor.execute(query, (f"%{filename}%",))
+    selected = [ft for ft in (filetypes or []) if ft != "Everything"]
+    include_folder = "Folder" in selected
+    typelist = sorted({ext for ft in selected if ft in EXTENSION_GROUPS for ext in EXTENSION_GROUPS[ft]})
+
+    clauses = []
+    params = []
+
+    if filename and not enable_regex:
+        target_col = "path" if match_path else "name"
+        if match_case:
+            escaped = filename.replace("[", "[[]").replace("*", "[*]").replace("?", "[?]")
+            clauses.append(f"{target_col} GLOB ?")
+            params.append(f"*{escaped}*")
         else:
-            query = "SELECT name, path, type, modification_time, size FROM files WHERE name LIKE %s"
-            cursor.execute(query, (f"%{filename}%",))
+            clauses.append(f"LOWER({target_col}) LIKE LOWER(?)")
+            params.append(f"%{filename}%")
+
+    if typelist and include_folder:
+        placeholders = ", ".join(["?"] * len(typelist))
+        clauses.append(f"(type IN ({placeholders}) OR type = '' OR type = 'folder')")
+        params.extend(typelist)
+    elif typelist:
+        placeholders = ", ".join(["?"] * len(typelist))
+        clauses.append(f"type IN ({placeholders})")
+        params.extend(typelist)
+    elif include_folder:
+        clauses.append("(type = '' OR type = 'folder')")
+
+    where_sql = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+    query = f"SELECT name, path, type, modification_time, size FROM files {where_sql} LIMIT 200"
+
+    try:
+        cursor = conn.cursor(dictionary=True)
+        cursor.execute(query, tuple(params))
         results = cursor.fetchall()
+        cursor.close()
+    finally:
         conn.close()
-        return results
-    return []
+
+    if filename and (enable_regex or match_whole_word):
+        flags = 0 if match_case else re.IGNORECASE
+        pattern_str = filename if enable_regex else rf"\b{re.escape(filename)}\b"
+        try:
+            pattern = re.compile(pattern_str, flags)
+            key = "path" if match_path else "name"
+            results = [r for r in results if pattern.search(r.get(key) or "")]
+        except re.error:
+            return []
+
+    return results
 class MainWindow(QtWidgets.QMainWindow, Ui_MainWindow):
     def __init__(self):
         super(MainWindow, self).__init__()
@@ -80,8 +128,9 @@ class MainWindow(QtWidgets.QMainWindow, Ui_MainWindow):
         self.setWindowTitle("Deep Search")
         self.setWindowIcon(QIcon(os.path.join(basedir, 'assets', 'icon.png')))
         self.resize(1180, 720)
-        self.current_theme = "dark"
+        self.current_theme = self.load_saved_theme()
         self.setup_modern_ui()
+        setup_all_menus(self)
         QtCore.QTimer.singleShot(0, self.post_ui_load)
         adjicon = qta.icon('ei.adjust-alt', color='#818cf8')
         self.advsearchbtn.setIcon(adjicon)
@@ -90,8 +139,6 @@ class MainWindow(QtWidgets.QMainWindow, Ui_MainWindow):
         self.advsearchbtn.clicked.connect(self.showadvsearchdig)
         self.lineeditsearch.returnPressed.connect(self.Search)
         self.actionSettings.triggered.connect(lambda: self.stackedWidget.setCurrentIndex(1))
-        self.actionTheam.setText("Toggle Theme (Dark/Light)")
-        self.actionTheam.triggered.connect(self.toggle_theme)
         browsefile_icon = qta.icon('ph.folder-notch-open-fill', color="#fbbf24")
         self.openindexdir.setIcon(browsefile_icon)
         self.openindexdir.setText(" Browse")
@@ -111,11 +158,13 @@ class MainWindow(QtWidgets.QMainWindow, Ui_MainWindow):
         self.folder.triggered.connect(self.Search)
         self.exe.triggered.connect(self.Search)
         self.compressed.triggered.connect(self.Search)
+        self.actionEverything.triggered.connect(self.Search)
     
     def setup_modern_ui(self):
         # Add breathing room and clean spacing to the main page & search bar
         self.gridLayout.setContentsMargins(16, 14, 16, 10)
         self.verticalLayout.setSpacing(12)
+        self.verticalLayout_2.setSpacing(8)
         self.horizontalLayout_2.setSpacing(10)
 
         # Search input polish
@@ -137,13 +186,132 @@ class MainWindow(QtWidgets.QMainWindow, Ui_MainWindow):
         self.dbconnectioninfo.setStyleSheet("color: #94a3b8; font-size: 12px;")
         self.dbconnectioninfo.setText("")
 
-    def toggle_theme(self):
-        self.current_theme = "light" if self.current_theme == "dark" else "dark"
-        qdarktheme.setup_theme(self.current_theme)
-        apply_modern_theme(QtWidgets.QApplication.instance(), self.current_theme)
+        # Collapsible right-side Preview Pane (View -> Preview, Alt+P)
+        self.preview_pane = QtWidgets.QTextEdit(self.Mainpage)
+        self.preview_pane.setReadOnly(True)
+        self.preview_pane.setFixedWidth(320)
+        self.preview_pane.setPlaceholderText("Select a file to preview...")
+        self.preview_pane.setVisible(False)
+        self.horizontalLayout.addWidget(self.preview_pane)
+        self.tableWidget.itemSelectionChanged.connect(self._update_preview_pane)
+
+        # Inline quick-filter bar synced with Search menu actions
+        self.setup_filter_bar()
+
+    def setup_filter_bar(self):
+        filter_bar = QtWidgets.QHBoxLayout()
+        filter_bar.setSpacing(6)
+        self._category_buttons = {}
+        category_group = QtWidgets.QButtonGroup(self)
+        category_group.setExclusive(True)
+
+        category_map = [
+            ("Everything", self.actionEverything),
+            ("Document", self.actionDocument),
+            ("Audio", self.actionAudio),
+            ("Picture", self.actionPicture),
+            ("Video", self.actionVideo),
+            ("Folder", self.actionFolder),
+            ("Executable", self.actionExecutable),
+            ("Compressed", self.actionCompressed),
+        ]
+        for label, action in category_map:
+            btn = QtWidgets.QPushButton(label, self.Mainpage)
+            btn.setCheckable(True)
+            btn.setChecked(action.isChecked())
+            btn.setProperty("filterPill", True)
+            btn.setCursor(QtCore.Qt.PointingHandCursor)
+            btn.clicked.connect(lambda _c=False, a=action: (a.setChecked(True), self.Search()))
+            action.toggled.connect(lambda checked, b=btn: b.setChecked(checked))
+            category_group.addButton(btn)
+            filter_bar.addWidget(btn)
+            self._category_buttons[label] = btn
+
+        filter_bar.addStretch(1)
+
+        option_map = [
+            ("Aa", "Match Case (Ctrl+I)", self.actionMatch_Case),
+            ("W", "Match Whole Word (Ctrl+B)", self.actionMatch_Whole_Word),
+            ("Path", "Match Path (Ctrl+U)", self.actionMatch_Path),
+            (".*", "Enable Regex (Ctrl+R)", self.actionEnable_Regex),
+        ]
+        for text, tip, action in option_map:
+            btn = QtWidgets.QPushButton(text, self.Mainpage)
+            btn.setCheckable(True)
+            btn.setChecked(action.isChecked())
+            btn.setToolTip(tip)
+            btn.setProperty("filterPill", True)
+            btn.setCursor(QtCore.Qt.PointingHandCursor)
+            btn.toggled.connect(action.setChecked)
+            action.toggled.connect(btn.setChecked)
+            action.toggled.connect(lambda _c=False: self.Search())
+            filter_bar.addWidget(btn)
+
+        self.verticalLayout_2.addLayout(filter_bar)
+
+    def _update_preview_pane(self):
+        if not self.preview_pane.isVisible():
+            return
+        row = self.tableWidget.currentRow()
+        if row < 0:
+            self.preview_pane.clear()
+            return
+        path_item = self.tableWidget.item(row, 1)
+        path = path_item.text() if path_item else ""
+        if not path or not os.path.isfile(path):
+            self.preview_pane.setPlainText(f"Path: {path}\n(File not accessible locally)")
+            return
+        try:
+            from core.extractors import extract_text
+            text = extract_text(path)
+            self.preview_pane.setPlainText(text[:4000] if text else f"File: {path}\n(No text preview available)")
+        except Exception as exc:
+            self.preview_pane.setPlainText(f"Preview unavailable: {exc}")
+
+    def load_saved_theme(self) -> str:
+        try:
+            if os.path.exists(THEME_FILE):
+                with open(THEME_FILE, "r") as f:
+                    return json.load(f).get("theme", DEFAULT_THEME)
+        except Exception:
+            pass
+        return DEFAULT_THEME
+
+    def save_theme(self, theme_key: str):
+        try:
+            with open(THEME_FILE, "w") as f:
+                json.dump({"theme": theme_key}, f)
+        except Exception:
+            pass
+
+    def setup_theme_menu(self):
+        self.menuFile.removeAction(self.actionTheam)
+        self.setup_theme_menu_into(self.menuFile)
+
+    def setup_theme_menu_into(self, target_menu):
+        self.theme_menu = QtWidgets.QMenu("Theme", target_menu)
+        target_menu.addMenu(self.theme_menu)
+        theme_group = QActionGroup(self)
+        theme_group.setExclusive(True)
+        for key, label in get_available_themes():
+            action = QAction(label, self)
+            action.setCheckable(True)
+            action.setChecked(key == self.current_theme)
+            action.triggered.connect(lambda _checked=False, k=key: self.select_theme(k))
+            theme_group.addAction(action)
+            self.theme_menu.addAction(action)
+
+    def select_theme(self, theme_key: str):
+        app = QtWidgets.QApplication.instance()
+        self.current_theme = apply_modern_theme(app, theme_key, qdarktheme)
+        app.style().unpolish(self)
+        app.style().polish(self)
+        self.update()
+        self.save_theme(self.current_theme)
+        self.processlabel.setText(f"Theme changed to {self.current_theme.replace('_', ' ').title()}")
 
     def post_ui_load(self):
-        self.load_credentials()
+        create_table()
         self.data = fetch_all_files() or []
         self.tableWidget.setRowCount(len(self.data))
         self.tablestyle()
@@ -152,6 +320,8 @@ class MainWindow(QtWidgets.QMainWindow, Ui_MainWindow):
        
     
     def load_or_create_key(self):
+        from cryptography.fernet import Fernet
+
         if os.path.exists(KEY_FILE):
             with open(KEY_FILE, "rb") as f:
                 return f.read()
@@ -167,6 +337,8 @@ class MainWindow(QtWidgets.QMainWindow, Ui_MainWindow):
         return fernet.decrypt(token.encode()).decode()
 
     def loginwindow(self):
+        from cryptography.fernet import Fernet
+
         self.stackedWidget.setCurrentIndex(1)
         key = self.load_or_create_key()
         fernet = Fernet(key)
@@ -186,27 +358,7 @@ class MainWindow(QtWidgets.QMainWindow, Ui_MainWindow):
         os.chmod(CONFIG_FILE, 0o600)
 
     def load_credentials(self):
-        if os.getenv("DB_USER") and os.getenv("DB_PASSWORD") is not None:
-            return os.getenv("DB_USER"), os.getenv("DB_PASSWORD")
-
-        key = self.load_or_create_key()
-        fernet = Fernet(key)
-
-        if not os.path.exists(CONFIG_FILE):
-            self.loginwindow()
-            return None  # Wait for user to click save
-
-        try:
-            with open(CONFIG_FILE, "r") as f:
-                data = json.load(f)
-            username = self.decrypt(data["username"], fernet)
-            password = self.decrypt(data["password"], fernet)
-            return username, password
-
-        except Exception as e:
-            os.remove(CONFIG_FILE)
-            self.loginwindow()
-            return None  # Wait for user to click save
+        return None, None
         
 
     def select_folder(self):
@@ -223,6 +375,7 @@ class MainWindow(QtWidgets.QMainWindow, Ui_MainWindow):
 
     def update_table(self):
         if not self.data:
+            self.tableWidget.setRowCount(0)
             return
 
         self.tableWidget.setRowCount(len(self.data))
@@ -234,20 +387,32 @@ class MainWindow(QtWidgets.QMainWindow, Ui_MainWindow):
             self.tableWidget.setItem(row, 4, QTableWidgetItem(str(entry.get("size", "N/A"))))
 
     def Search(self):
-        actions = [self.music,self.doc,self.picture,self.video,self.exe,self.compressed]
+        actions = [
+            self.actionEverything,
+            self.music,
+            self.doc,
+            self.picture,
+            self.video,
+            self.folder,
+            self.exe,
+            self.compressed,
+        ]
         enabled_actions = get_enabled_actions(actions)
-        filetype = ([action.text() for action in enabled_actions])
+        filetype = [action.text() for action in enabled_actions]
 
         filename = self.lineeditsearch.text().strip()
-        if not filename:
-            QMessageBox.warning(self, "Input Error", "Please enter a file name to search.")
-            return
-        results = search_files_in_db(filename,filetype)
-        if results:
-            self.data = results
-            self.update_table()
-        else:
-            QMessageBox.information(self, "No Results", "No matching files found.")
+        results = search_files_in_db(
+            filename,
+            filetype,
+            match_case=self.actionMatch_Case.isChecked(),
+            match_whole_word=self.actionMatch_Whole_Word.isChecked(),
+            match_path=self.actionMatch_Path.isChecked(),
+            enable_regex=self.actionEnable_Regex.isChecked(),
+        )
+        self.data = results or []
+        self.update_table()
+        active_cat = filetype[0] if filetype else "Everything"
+        self.processlabel.setText(f"Filter: {active_cat} • {len(self.data)} matching files")
 
     def showadvsearchdig(self, checked):
         if self.w is None:
@@ -264,8 +429,7 @@ class MainWindow(QtWidgets.QMainWindow, Ui_MainWindow):
         self.w = None
 if __name__ == "__main__":
     app = QtWidgets.QApplication(sys.argv)
-    qdarktheme.setup_theme("dark")
-    apply_modern_theme(app, "dark")
     window = MainWindow()
+    apply_modern_theme(app, window.current_theme, qdarktheme)
     window.show()
     app.exec()

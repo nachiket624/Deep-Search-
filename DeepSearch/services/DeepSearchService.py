@@ -28,9 +28,11 @@ except ModuleNotFoundError as e:
     servicemanager.LogErrorMsg(f"Import error: {str(e)}")
     raise
 
-from core.indextxt import add_file_to_index as add_txt, update_file_in_index as update_txt, remove_file_from_index as remove_txt
-from core.indexdoc import add_doc_to_index as add_doc, update_doc_in_index as update_doc, remove_doc_from_index as remove_doc
-from core.indexpdf import add_pdf_to_index as add_pdf, update_pdf_in_index as update_pdf, remove_pdf_from_index as remove_pdf
+from core.index_manager import (
+    add_document_to_index,
+    remove_document_from_index,
+    update_document_in_index,
+)
 
 # --- Logging Setup ---
 LOG_FILE = 'deepsearchapp.log'
@@ -47,55 +49,42 @@ logging.basicConfig(
 
 # --- File update functions ---
 def update_file_record(filepath):
+    conn = None
     try:
         conn = get_db_connection()
+        if conn is None:
+            return
         cursor = conn.cursor()
         if os.path.exists(filepath):
             file = os.path.basename(filepath)
             file_extension = os.path.splitext(file)[1].lower()
             if file_extension in ALLOWED_EXTENSIONS:
-                modification_time = os.path.getmtime(filepath)
-                modification_time = formatdate(modification_time)
+                modification_time = formatdate(os.path.getmtime(filepath))
                 size = os.path.getsize(filepath)
                 cursor.execute("""
                     INSERT INTO files (name, path, type, modification_time, size)
-                    VALUES (%s, %s, %s, %s, %s)
-                    ON DUPLICATE KEY UPDATE name=%s, modification_time=%s, size=%s
-                """, (file, filepath, file_extension, modification_time, size, file, modification_time, size))
+                    VALUES (?, ?, ?, ?, ?)
+                    ON CONFLICT(path) DO UPDATE SET
+                        name=excluded.name,
+                        type=excluded.type,
+                        modification_time=excluded.modification_time,
+                        size=excluded.size,
+                        updated_at=CURRENT_TIMESTAMP
+                """, (file, filepath, file_extension, modification_time, size))
                 logging.info(f"Indexed/Updated: {filepath}")
         else:
-            cursor.execute("DELETE FROM files WHERE path = %s", (filepath,))
+            cursor.execute("DELETE FROM files WHERE path = ?", (filepath,))
             logging.info(f"Deleted from DB: {filepath}")
         conn.commit()
-    except Exception as e:
+    except Exception:
         logging.exception(f"Error updating record for file: {filepath}")
     finally:
         if conn:
             conn.close()
 
 def handle_indexing(file_path, action):
-    ext = os.path.splitext(file_path)[1].lower()
-    if ext == ".txt":
-        if action == "add":
-            add_txt(file_path)
-        elif action == "update":
-            update_txt(file_path)
-        elif action == "remove":
-            remove_txt(file_path)
-    elif ext in [".doc", ".docx"]:
-        if action == "add":
-            add_doc(file_path)
-        elif action == "update":
-            update_doc(file_path)
-        elif action == "remove":
-            remove_doc(file_path)
-    elif ext == ".pdf":
-        if action == "add":
-            add_pdf(file_path)
-        elif action == "update":
-            update_pdf(file_path)
-        elif action == "remove":
-            remove_pdf(file_path)
+    """Metadata-only mode."""
+    return
 
 # --- File System Event Handler ---
 class FileEventHandler(FileSystemEventHandler):
