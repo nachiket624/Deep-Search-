@@ -1,33 +1,23 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-DB_HOST="${DB_HOST:-db}"
-DB_PORT="${DB_PORT:-3306}"
 APP_MODE="${APP_MODE:-gui}"
+DB_DIR="$(dirname "${DEEPSEARCH_DB_PATH:-/app/db/deepsearch.db}")"
 
 # Ensure runtime directories are writable
-mkdir -p "${INDEX_DIR:-/app/indexfiles}" "${LOG_DIR:-/app/logs}" /data
-chmod -R u+rwX,go+rwX "${INDEX_DIR:-/app/indexfiles}" "${LOG_DIR:-/app/logs}" || true
-
-echo "[DeepSearch] Waiting for MySQL at ${DB_HOST}:${DB_PORT}..."
-for i in $(seq 1 60); do
-    if nc -z "${DB_HOST}" "${DB_PORT}" 2>/dev/null; then
-        echo "[DeepSearch] MySQL is reachable."
-        break
-    fi
-    sleep 1
-done
+mkdir -p "${DB_DIR}" "${INDEX_DIR:-/app/indexfiles}" "${LOG_DIR:-/app/logs}" /data
+chmod -R u+rwX,go+rwX "${DB_DIR}" "${INDEX_DIR:-/app/indexfiles}" "${LOG_DIR:-/app/logs}" || true
 
 cd /app/DeepSearch
 
-# Initialize database schema if needed
-python -c "from dbconnection.db_utils import create_database_if_not_exists, create_table; create_database_if_not_exists(); create_table()" || true
+# Initialize SQLite database schema & indexes
+python -c "from dbconnection.db_utils import create_table; create_table()"
 
 if [ "${APP_MODE}" = "monitor" ]; then
-    echo "[DeepSearch] Starting file monitor on WATCH_DIRS=${WATCH_DIRS:-/data}..."
+    echo "[DeepSearch] Starting file metadata monitor on WATCH_DIRS=${WATCH_DIRS:-/data}..."
     exec python services/filemonitor.py
 elif [ "${APP_MODE}" = "index" ]; then
-    echo "[DeepSearch] Running one-shot indexer on WATCH_DIRS=${WATCH_DIRS:-/data}..."
+    echo "[DeepSearch] Running one-shot metadata indexer on WATCH_DIRS=${WATCH_DIRS:-/data}..."
     exec python services/indexall.py
 else
     if [ -n "${DISPLAY:-}" ] && [ -S /tmp/.X11-unix/X0 ] 2>/dev/null; then

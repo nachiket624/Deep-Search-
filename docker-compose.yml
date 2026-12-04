@@ -1,23 +1,4 @@
 services:
-  db:
-    image: mysql:8.0
-    container_name: deepsearch-db
-    restart: unless-stopped
-    environment:
-      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-root_pass}
-      MYSQL_DATABASE: ${DB_NAME:-dbdeepsearch}
-      MYSQL_USER: ${DB_USER:-deepsearch}
-      MYSQL_PASSWORD: ${DB_PASSWORD:-deepsearch_pass}
-    ports:
-      - "3306:3306"
-    volumes:
-      - mysql_data:/var/lib/mysql
-    healthcheck:
-      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-u", "root", "-p${MYSQL_ROOT_PASSWORD:-root_pass}"]
-      interval: 5s
-      timeout: 5s
-      retries: 15
-
   app:
     image: deepsearch:latest
     build:
@@ -25,19 +6,13 @@ services:
       dockerfile: Dockerfile
     container_name: deepsearch-app
     restart: unless-stopped
-    depends_on:
-      db:
-        condition: service_healthy
     environment:
       APP_MODE: gui
-      DB_HOST: db
-      DB_PORT: 3306
-      DB_NAME: ${DB_NAME:-dbdeepsearch}
-      DB_USER: ${DB_USER:-deepsearch}
-      DB_PASSWORD: ${DB_PASSWORD:-deepsearch_pass}
+      DEEPSEARCH_DB_PATH: /app/db/deepsearch.db
       INDEX_DIR: /app/indexfiles
       LOG_DIR: /app/logs
       WATCH_DIRS: /data
+      WATCH_POLLING: "true"
       QT_X11_NO_MITSHM: "1"
       DISPLAY: ${DISPLAY:-}
     ports:
@@ -49,6 +24,7 @@ services:
     security_opt:
       - seccomp:unconfined
     volumes:
+      - db_data:/app/db
       - index_data:/app/indexfiles
       - app_logs:/app/logs
       - ${HOST_DATA_DIR:-./data}:/data:rw
@@ -58,27 +34,22 @@ services:
     image: deepsearch:latest
     container_name: deepsearch-monitor
     restart: unless-stopped
-    depends_on:
-      db:
-        condition: service_healthy
     environment:
       APP_MODE: monitor
-      DB_HOST: db
-      DB_PORT: 3306
-      DB_NAME: ${DB_NAME:-dbdeepsearch}
-      DB_USER: ${DB_USER:-deepsearch}
-      DB_PASSWORD: ${DB_PASSWORD:-deepsearch_pass}
+      DEEPSEARCH_DB_PATH: /app/db/deepsearch.db
       INDEX_DIR: /app/indexfiles
       LOG_DIR: /app/logs
       WATCH_DIRS: /data
+      WATCH_POLLING: "true"
     cap_add:
       - DAC_READ_SEARCH
     volumes:
+      - db_data:/app/db
       - index_data:/app/indexfiles
       - app_logs:/app/logs
       - ${HOST_DATA_DIR:-./data}:/data:rw
 
 volumes:
-  mysql_data:
+  db_data:
   index_data:
   app_logs:

@@ -25,16 +25,29 @@ This document records all changes, architectural decisions, environment contract
 
 ### 2. Modern UI Upgrade
 - **`DeepSearch/app/modern_theme.py`** *(new)*:
-  - Added `DARK_QSS` (default slate/indigo palette: `#0f172a` background, `#1e293b` elevated surfaces, `#6366f1` primary accent) and `LIGHT_QSS`, exposed via `apply_modern_theme(app, theme)`.
+  - Parameterized `build_qss(palette)` + `THEMES` registry supporting 5 themes (`Midnight Indigo (Dark)`, `Light Slate`, `Emerald Forest (Dark)`, `Sunset Amber (Dark)`, `Nordic Frost (Dark)`), exposed via `apply_modern_theme(app, theme_key, qdarktheme_module)` and `get_available_themes()`.
+- **`DeepSearch/app/menu_actions.py`** *(new)*:
+  - Modular Everything-style menu bar: `File` (New Search Window, Open/Close File List, Export CSV/JSON, Settings, Theme, Exit), `Edit` (Cut/Copy/Paste, Copy/Move to Folder, Select All/Invert, Advanced), `View` (Filters, Preview `Alt+P`, Status Bar, Thumbnail/Details modes, Window Size, Zoom, Sort by, Go To Home, Refresh `F5`, On Top), `Search` (Match Case/Whole Word/Path/Diacritics, Regex, Filters, category radio group), `Bookmarks` (Add/Organize persistent bookmarks), `Tools`, and `Help`.
 - **`DeepSearch/main.py`**:
-  - Added `setup_modern_ui()` for search bar placeholder, leading search icon, clear button, alternating table rows, `QHeaderView.Stretch` on the Path column, `38px` row height, and clean status bar (`processlabel`).
-  - Wired `File -> Toggle Theme (Dark/Light)` (`actionTheam`) to `toggle_theme()` for live dark/light switching.
+  - Added `setup_modern_ui()`, collapsible `preview_pane`, `EXTENSION_GROUPS` dictionary, and wired `setup_all_menus(self)`.
+  - Added `File -> Theme` submenu (`setup_theme_menu_into()`) with exclusive checkable actions and persistence in `~/.myapp_theme.json`.
 
 ### 3. Dockerization & Permissions
 - **`Dockerfile`**, **`docker-compose.yml`**, **`entrypoint.sh`**, **`.dockerignore`**, **`.env.example`**, **`DeepSearch/requirements-docker.txt`**:
   - Multi-service Compose stack: `db` (`mysql:8.0` with healthcheck & `mysql_data` volume), `app` (PySide6 GUI via host X11 or built-in `Xvfb` + `fluxbox` + `x11vnc` + `noVNC` on port `6080`), and `monitor` (`services/filemonitor.py`).
   - Linux-compatible `requirements-docker.txt` (excludes Windows-only `pywin32`, `pywin32-ctypes`, `pefile`; includes `cryptography` and `psutil`).
   - Permissions configured: `chmod +x /app/entrypoint.sh`, `chmod -R 777 /app/indexfiles /app/logs /data`, `shm_size: 512m`, `QT_X11_NO_MITSHM=1`, `cap_add: [DAC_READ_SEARCH]`, `security_opt: [seccomp:unconfined]`, and `:rw` bind mount for `${HOST_DATA_DIR:-./data}:/data`.
+
+### 4. SQLite Migration (Metadata-Only Storage)
+- **`DeepSearch/dbconnection/db_utils.py`**:
+  - Migrated from MySQL (`mysql-connector-python`) to built-in **SQLite 3** (`sqlite3`) with `PRAGMA journal_mode=WAL`, `PRAGMA synchronous=NORMAL`, `PRAGMA busy_timeout=5000`, and B-tree indexes (`idx_files_name`, `idx_files_type`, `idx_files_mtime`).
+  - Database path is configurable via `DEEPSEARCH_DB_PATH` (defaulting to `~/.local/share/NexaTech/Deep Search/deepsearch.db` or `%APPDATA%\NexaTech\Deep Search\deepsearch.db`, and `/app/db/deepsearch.db` in Docker).
+- **`DeepSearch/main.py` & `DeepSearch/app/advancesearch.py`**:
+  - Updated all queries to SQLite `?` placeholders (`LOWER(...) LIKE LOWER(?)`, `GLOB` for case-sensitive matches) and removed the mandatory DB credential login screen.
+- **`DeepSearch/services/{filemonitor,indexall,DeepSearchService}.py`**:
+  - Switched to metadata-only insert/update/delete (`ON CONFLICT(path) DO UPDATE SET ...` and `DELETE FROM files WHERE path = ?`) with an initial scan on `filemonitor.py` startup.
+- **`docker-compose.yml`, `entrypoint.sh`, `Dockerfile`, `.env.example`**:
+  - Removed the `db` (`mysql:8.0`) container; `app` and `monitor` now share the `db_data:/app/db` volume.
 
 ---
 
@@ -46,8 +59,8 @@ This document records all changes, architectural decisions, environment contract
 | UI Theme | `DeepSearch/app/modern_theme.py` | `DARK_QSS`, `LIGHT_QSS`, `apply_modern_theme()` |
 | Dialogs | `DeepSearch/app/loaddialogs.py` | Advanced search & full-text Whoosh result dialogs |
 | DB Utilities | `DeepSearch/dbconnection/db_utils.py` | MySQL connection, `files` schema, Fernet/env credentials |
-| Whoosh Indexers | `DeepSearch/core/index{txt,pdf,doc}.py` | Build/update Whoosh full-text indexes |
-| Whoosh Search | `DeepSearch/search/search{txt,pdf,docx}.py` | Query Whoosh indexes & verify against MySQL |
+| Whoosh Indexers | `DeepSearch/core/extractors.py`, `DeepSearch/core/index_manager.py` | Modular per-type text extractors (`.txt`, `.pdf`, `.doc`/`.docx`, `.xls`/`.xlsx`, `.ppt`/`.pptx`, `.odt`, `.rtf`) + unified `documents_index` manager |
+| Whoosh Search | `DeepSearch/search/document_search.py` | Read-only unified search across `documents_index` with batched MySQL verification (legacy `search*.py` delegate here) |
 | File Monitor | `DeepSearch/services/filemonitor.py` | Cross-platform `watchdog` service (used in Docker `monitor`) |
 | Full Scanner | `DeepSearch/services/indexall.py` | One-shot directory scanner into MySQL `files` table |
 | Windows Service | `DeepSearch/services/DeepSearchService.py` | Windows-only `win32serviceutil` wrapper (not used in Linux Docker) |

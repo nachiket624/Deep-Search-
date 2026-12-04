@@ -52,8 +52,8 @@ COPY entrypoint.sh /app/entrypoint.sh
 # Grant necessary permissions for indexes, logs, data, and entrypoint
 RUN sed -i 's/\r$//' /app/entrypoint.sh \
     && chmod +x /app/entrypoint.sh \
-    && mkdir -p /app/indexfiles /app/logs /data \
-    && chmod -R 777 /app/indexfiles /app/logs /data
+    && mkdir -p /app/db /app/indexfiles /app/logs /data \
+    && chmod -R 777 /app/db /app/indexfiles /app/logs /data
 
 EXPOSE 5900 6080
 
