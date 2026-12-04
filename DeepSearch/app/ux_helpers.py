@@ -123,35 +123,53 @@ def open_path(path: str, reveal_folder: bool = False):
 
 
 class RichPreviewPane(QtWidgets.QFrame):
-    """Right-side preview panel showing file metadata, image thumbnails, or text."""
+    """Right-side preview panel with metadata pinned at top and content centered."""
 
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setObjectName("richPreviewPane")
-        self.setMinimumWidth(220)
+        self.setMinimumWidth(240)
         layout = QtWidgets.QVBoxLayout(self)
         layout.setContentsMargins(12, 12, 12, 12)
         layout.setSpacing(10)
 
-        self.title_label = QtWidgets.QLabel("No file selected", self)
+        # Top Metadata Card
+        meta_card = QtWidgets.QFrame(self)
+        meta_card.setSizePolicy(QtWidgets.QSizePolicy.Expanding, QtWidgets.QSizePolicy.Fixed)
+        meta_layout = QtWidgets.QVBoxLayout(meta_card)
+        meta_layout.setContentsMargins(10, 8, 10, 8)
+        meta_layout.setSpacing(4)
+
+        self.title_label = QtWidgets.QLabel("No file selected", meta_card)
         self.title_label.setWordWrap(True)
+        self.title_label.setAlignment(Qt.AlignLeft | Qt.AlignTop)
         self.title_label.setStyleSheet("font-weight: 700; font-size: 14px;")
-        layout.addWidget(self.title_label)
+        meta_layout.addWidget(self.title_label)
 
-        self.meta_label = QtWidgets.QLabel("", self)
+        self.meta_label = QtWidgets.QLabel("", meta_card)
         self.meta_label.setWordWrap(True)
-        self.meta_label.setStyleSheet("font-size: 12px; opacity: 0.8;")
-        layout.addWidget(self.meta_label)
+        self.meta_label.setAlignment(Qt.AlignLeft | Qt.AlignTop)
+        self.meta_label.setStyleSheet("font-size: 12px; opacity: 0.85;")
+        meta_layout.addWidget(self.meta_label)
+        layout.addWidget(meta_card, 0, Qt.AlignTop)
 
-        self.image_label = QtWidgets.QLabel(self)
+        # Centered Content Area
+        self.content_area = QtWidgets.QWidget(self)
+        content_layout = QtWidgets.QVBoxLayout(self.content_area)
+        content_layout.setContentsMargins(0, 0, 0, 0)
+        content_layout.setAlignment(Qt.AlignCenter)
+
+        self.image_label = QtWidgets.QLabel(self.content_area)
         self.image_label.setAlignment(Qt.AlignCenter)
         self.image_label.setVisible(False)
-        layout.addWidget(self.image_label)
+        content_layout.addWidget(self.image_label, 1, Qt.AlignCenter)
 
-        self.text_edit = QtWidgets.QTextEdit(self)
+        self.text_edit = QtWidgets.QTextEdit(self.content_area)
         self.text_edit.setReadOnly(True)
         self.text_edit.setPlaceholderText("Select a file to preview...")
-        layout.addWidget(self.text_edit, 1)
+        content_layout.addWidget(self.text_edit, 1)
+
+        layout.addWidget(self.content_area, 1)
 
     def clear_preview(self):
         self.title_label.setText("No file selected")
