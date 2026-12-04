@@ -312,6 +312,17 @@ QScrollBar::handle:vertical:hover {{
 QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{
     height: 0px;
 }}
+
+QSplitter::handle {{
+    background-color: {p['border']};
+    width: 4px;
+    margin: 2px 3px;
+    border-radius: 2px;
+}}
+
+QSplitter::handle:hover {{
+    background-color: {p['accent']};
+}}
 """
 
 

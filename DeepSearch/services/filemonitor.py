@@ -130,12 +130,53 @@ def get_internal_drives():
     watch_dirs = os.getenv("WATCH_DIRS")
     if watch_dirs:
         return [d.strip() for d in watch_dirs.split(os.pathsep) if d.strip() and os.path.isdir(d.strip())]
+    if os.name == "nt":
+        candidates = [
+            os.path.join(os.path.expanduser("~"), "Documents"),
+            os.path.join(os.path.expanduser("~"), "Desktop"),
+            os.path.join(os.path.expanduser("~"), "Downloads"),
+        ]
+        onedrive = os.environ.get("OneDrive") or os.environ.get("OneDriveConsumer")
+        if onedrive:
+            candidates.extend([
+                os.path.join(onedrive, "Documents"),
+                os.path.join(onedrive, "Desktop"),
+            ])
+        valid = [d for d in dict.fromkeys(candidates) if os.path.isdir(d)]
+        if valid:
+            return valid
     drives = []
     partitions = psutil.disk_partitions(all=False)
     for p in partitions:
         if ('fixed' in p.opts.lower() or p.fstype) and os.path.isdir(p.mountpoint):
             drives.append(p.mountpoint)
     return drives
+
+
+def start_background_monitor():
+    """Start watchdog observers + initial scan in a daemon thread and return observers."""
+    import threading
+
+    drives = get_internal_drives()
+    if not drives:
+        logging.error("No valid directories found to monitor.")
+        return []
+
+    create_database_if_not_exists()
+    create_table()
+
+    use_polling = os.getenv("WATCH_POLLING", "").lower() in ("1", "true", "yes")
+    observers = []
+    for drive in drives:
+        logging.info(f"Monitoring started on: {drive} (polling={use_polling})")
+        event_handler = FileEventHandler()
+        observer = PollingObserver(timeout=0.5) if use_polling else Observer()
+        observer.schedule(event_handler, drive, recursive=True)
+        observer.start()
+        observers.append(observer)
+
+    threading.Thread(target=initial_metadata_scan, args=(drives,), daemon=True).start()
+    return observers
 
 # --- Main Function ---
 def main():

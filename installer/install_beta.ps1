@@ -22,7 +22,12 @@ Write-Host "  Installing $AppName v$AppVersion" -ForegroundColor Cyan
 Write-Host "  Target: $InstallDir" -ForegroundColor Cyan
 Write-Host "==========================================" -ForegroundColor Cyan
 
-# 1. Copy application files
+# 1. Stop running DeepSearchBeta instance (if upgrading) & copy application files
+Get-CimInstance Win32_Process -ErrorAction SilentlyContinue |
+    Where-Object { $_.CommandLine -like "*DeepSearchBeta*" } |
+    ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+Start-Sleep -Milliseconds 400
+
 New-Item -ItemType Directory -Path $InstallDir -Force | Out-Null
 $AppTarget = Join-Path $InstallDir "DeepSearch"
 if (Test-Path $AppTarget) { Remove-Item -Path $AppTarget -Recurse -Force }
@@ -38,13 +43,10 @@ $PythonConsole = if (Test-Path (Join-Path $RepoRoot ".venv\Scripts\python.exe"))
     "python.exe"
 }
 
-# 3. Create GUI & Monitor launchers (GUI auto-starts background monitor)
-$DefaultWatchDirs = "%USERPROFILE%\Documents;%USERPROFILE%\Desktop;%USERPROFILE%\Downloads"
+# 3. Create GUI & Monitor launchers (main.py auto-starts background monitor)
 $RunGuiBat = @"
 @echo off
 cd /d "$AppTarget"
-if "%WATCH_DIRS%"=="" set "WATCH_DIRS=$DefaultWatchDirs"
-powershell -NoProfile -Command "if (-not (Get-CimInstance Win32_Process | Where-Object { `$_.CommandLine -like '*DeepSearchBeta*filemonitor.py*' })) { Start-Process -FilePath '$PythonExe' -ArgumentList '\"$AppTarget\services\filemonitor.py\"' -WindowStyle Hidden }"
 start "" "$PythonExe" "$AppTarget\main.py"
 "@
 Set-Content -Path (Join-Path $InstallDir "DeepSearch.bat") -Value $RunGuiBat -Encoding ASCII
@@ -52,7 +54,6 @@ Set-Content -Path (Join-Path $InstallDir "DeepSearch.bat") -Value $RunGuiBat -En
 $RunMonitorBat = @"
 @echo off
 cd /d "$AppTarget"
-if "%WATCH_DIRS%"=="" set "WATCH_DIRS=$DefaultWatchDirs"
 "$PythonConsole" "$AppTarget\services\filemonitor.py"
 "@
 Set-Content -Path (Join-Path $InstallDir "DeepSearch-Monitor.bat") -Value $RunMonitorBat -Encoding ASCII

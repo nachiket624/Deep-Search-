@@ -184,7 +184,7 @@ def _build_search_menu(win):
     m.addAction(win.actionMatch_Diacritics)
     m.addSeparator()
     m.addAction(win.actionEnable_Regex)
-    _add_action(m, "Spotlight Search...", lambda _c=False: win.show_spotlight(), "Ctrl+Space", parent=win)
+    _add_action(m, "Spotlight Search... (Ctrl+Space x2)", lambda _c=False: win.show_spotlight(), "Ctrl+K", parent=win)
     _add_action(m, "Advanced Search...", lambda _c=False: win.showadvsearchdig(True), parent=win)
     m.addSeparator()
     _add_action(m, "Add to Filters...", lambda _c=False: win.showadvsearchdig(True), parent=win)

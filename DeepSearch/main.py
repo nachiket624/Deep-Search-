@@ -6,6 +6,7 @@ import sys
 import os
 import json
 import re
+import time
 from getpass import getpass
 # from qt_material import apply_stylesheet
 import qdarktheme
@@ -164,6 +165,13 @@ class MainWindow(QtWidgets.QMainWindow, Ui_MainWindow):
         self.advsearchbtn.setText(" Filters")
         self.advsearchbtn.setToolTip("Open Advanced Search (F7)")
         self.advsearchbtn.clicked.connect(self.showadvsearchdig)
+
+        self.spotlightbtn = QtWidgets.QPushButton(" Spotlight", self.Mainpage)
+        self.spotlightbtn.setIcon(qta.icon('fa5s.bolt', color='#fbbf24'))
+        self.spotlightbtn.setToolTip("Open Spotlight Search (Ctrl + Space ×2 or Ctrl+K)")
+        self.spotlightbtn.setCursor(QtCore.Qt.PointingHandCursor)
+        self.spotlightbtn.clicked.connect(self.show_spotlight)
+        self.horizontalLayout_2.addWidget(self.spotlightbtn)
         self.lineeditsearch.returnPressed.connect(self.Search)
         self.actionSettings.triggered.connect(lambda: self.stackedWidget.setCurrentIndex(1))
         browsefile_icon = qta.icon('ph.folder-notch-open-fill', color="#fbbf24")
@@ -189,10 +197,13 @@ class MainWindow(QtWidgets.QMainWindow, Ui_MainWindow):
     
     def setup_modern_ui(self):
         # Add breathing room and clean spacing to the main page & search bar
-        self.gridLayout.setContentsMargins(16, 14, 16, 10)
-        self.verticalLayout.setSpacing(12)
+        self.gridLayout.setContentsMargins(16, 10, 16, 8)
+        self.verticalLayout.setSpacing(8)
         self.verticalLayout_2.setSpacing(8)
         self.horizontalLayout_2.setSpacing(10)
+        self.verticalLayout.setStretch(0, 0)
+        self.verticalLayout.setStretch(1, 1)
+        self.verticalLayout.setStretch(2, 0)
 
         # Search input polish
         self.lineeditsearch.setPlaceholderText("Search indexed files by name (press Enter) or click Filters (F7)...")
@@ -213,13 +224,22 @@ class MainWindow(QtWidgets.QMainWindow, Ui_MainWindow):
         self.dbconnectioninfo.setStyleSheet("color: #94a3b8; font-size: 12px;")
         self.dbconnectioninfo.setText("")
 
-        # Collapsible right-side Preview Pane (View -> Preview, Alt+P)
+        # Resizable table + collapsible right-side Preview Pane (View -> Preview, Alt+P)
         self.preview_pane = QtWidgets.QTextEdit(self.Mainpage)
         self.preview_pane.setReadOnly(True)
-        self.preview_pane.setFixedWidth(320)
+        self.preview_pane.setMinimumWidth(180)
         self.preview_pane.setPlaceholderText("Select a file to preview...")
         self.preview_pane.setVisible(False)
-        self.horizontalLayout.addWidget(self.preview_pane)
+
+        self.main_splitter = QtWidgets.QSplitter(QtCore.Qt.Horizontal, self.Mainpage)
+        self.main_splitter.setChildrenCollapsible(False)
+        self.horizontalLayout.removeWidget(self.tableWidget)
+        self.main_splitter.addWidget(self.tableWidget)
+        self.main_splitter.addWidget(self.preview_pane)
+        self.main_splitter.setStretchFactor(0, 3)
+        self.main_splitter.setStretchFactor(1, 1)
+        self.main_splitter.setSizes([820, 320])
+        self.horizontalLayout.addWidget(self.main_splitter)
         self.tableWidget.itemSelectionChanged.connect(self._update_preview_pane)
 
         # Inline quick-filter bar synced with Search menu actions
@@ -227,6 +247,7 @@ class MainWindow(QtWidgets.QMainWindow, Ui_MainWindow):
 
     def setup_filter_bar(self):
         self.filter_bar_widget = QtWidgets.QWidget(self.Mainpage)
+        self.filter_bar_widget.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
         filter_bar = QtWidgets.QHBoxLayout(self.filter_bar_widget)
         filter_bar.setContentsMargins(0, 0, 0, 0)
         filter_bar.setSpacing(6)
@@ -348,6 +369,12 @@ class MainWindow(QtWidgets.QMainWindow, Ui_MainWindow):
         self.update_table()
         self.processlabel.setText(f"Ready • {len(self.data)} files loaded")
         self._sync_timer.start()
+        if not os.path.exists("/.dockerenv"):
+            try:
+                from services.filemonitor import start_background_monitor
+                self._bg_observers = start_background_monitor()
+            except Exception as exc:
+                print(f"Background monitor error: {exc}")
 
     def _sync_if_db_changed(self):
         if getattr(self, "_active_file_list", None):
@@ -471,7 +498,12 @@ class MainWindow(QtWidgets.QMainWindow, Ui_MainWindow):
             self.show()
 
     def _setup_spotlight_shortcuts(self):
-        for seq in ("Ctrl+Space", "Ctrl+Alt+Space"):
+        self._last_ctrl_space_ts = 0.0
+        app = QtWidgets.QApplication.instance()
+        if app is not None:
+            app.installEventFilter(self)
+
+        for seq in ("Ctrl+K", "Ctrl+Alt+Space"):
             sc = QShortcut(QKeySequence(seq), self)
             sc.setContext(QtCore.Qt.ApplicationShortcut)
             sc.activated.connect(self.show_spotlight)
@@ -484,6 +516,21 @@ class MainWindow(QtWidgets.QMainWindow, Ui_MainWindow):
                 windll.user32.RegisterHotKey(int(self.winId()), 1, 0x0001 | 0x0002, 0x20)
             except Exception:
                 pass
+
+    def eventFilter(self, obj, event):
+        if (
+            event.type() == QtCore.QEvent.KeyPress
+            and event.key() == QtCore.Qt.Key_Space
+            and (event.modifiers() & QtCore.Qt.ControlModifier)
+            and not event.isAutoRepeat()
+        ):
+            now = time.monotonic()
+            if now - self._last_ctrl_space_ts <= 0.45:
+                self._last_ctrl_space_ts = 0.0
+                self.show_spotlight()
+                return True
+            self._last_ctrl_space_ts = now
+        return super().eventFilter(obj, event)
 
     def nativeEvent(self, eventType, message):
         if os.name == "nt" and eventType == b"windows_generic_MSG":
@@ -501,7 +548,10 @@ class MainWindow(QtWidgets.QMainWindow, Ui_MainWindow):
 
     def show_spotlight(self):
         if self.spotlight_dialog is None:
-            self.spotlight_dialog = SpotlightDialog(self, search_fn=search_files_in_db)
+            self.spotlight_dialog = SpotlightDialog(
+                self,
+                search_fn=lambda q: search_files_in_db(q, match_path=True),
+            )
         self.spotlight_dialog.open_centered()
 
     def showadvsearchdig(self, checked):

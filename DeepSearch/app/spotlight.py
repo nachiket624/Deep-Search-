@@ -5,9 +5,15 @@ import platform
 import subprocess
 from PySide6 import QtCore, QtWidgets
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QKeySequence, QShortcut
+from PySide6.QtGui import QColor, QKeySequence, QShortcut
 
 from app.modern_theme import DEFAULT_THEME, THEMES
+
+
+def _hex_to_rgba(hex_color: str, alpha: float) -> str:
+    h = hex_color.lstrip("#")
+    r, g, b = int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16)
+    return f"rgba({r}, {g}, {b}, {alpha:.2f})"
 
 
 class SpotlightDialog(QtWidgets.QDialog):
@@ -23,10 +29,15 @@ class SpotlightDialog(QtWidgets.QDialog):
         self.setFixedWidth(640)
 
         outer = QtWidgets.QVBoxLayout(self)
-        outer.setContentsMargins(10, 10, 10, 10)
+        outer.setContentsMargins(18, 18, 18, 22)
 
         self.card = QtWidgets.QFrame(self)
         self.card.setObjectName("spotlightCard")
+        shadow = QtWidgets.QGraphicsDropShadowEffect(self.card)
+        shadow.setBlurRadius(36)
+        shadow.setOffset(0, 10)
+        shadow.setColor(QColor(0, 0, 0, 140))
+        self.card.setGraphicsEffect(shadow)
         card_layout = QtWidgets.QVBoxLayout(self.card)
         card_layout.setContentsMargins(16, 14, 16, 14)
         card_layout.setSpacing(10)
@@ -65,27 +76,35 @@ class SpotlightDialog(QtWidgets.QDialog):
 
     def apply_theme(self, theme_key: str):
         p = THEMES.get(theme_key, THEMES[DEFAULT_THEME])
+        is_light = p.get("base_mode") == "light"
+        card_bg = _hex_to_rgba(p["surface"], 0.78 if is_light else 0.72)
+        glass_border = _hex_to_rgba("#0f172a" if is_light else "#ffffff", 0.22)
+        input_bg = _hex_to_rgba(p["bg"], 0.62 if is_light else 0.55)
+        list_bg = _hex_to_rgba(p["bg"], 0.58 if is_light else 0.50)
+        item_hover = _hex_to_rgba(p["accent"], 0.22)
         self.card.setStyleSheet(
             f"""
             QFrame#spotlightCard {{
-                background-color: {p['surface']};
-                border: 1.5px solid {p['accent']};
-                border-radius: 14px;
+                background-color: {card_bg};
+                border: 1.5px solid {glass_border};
+                border-radius: 16px;
             }}
             QLabel#spotlightTitle {{
                 color: {p['accent_focus']};
                 font-weight: 700;
                 font-size: 13px;
+                background: transparent;
             }}
             QLabel#spotlightHint {{
                 color: {p['text_muted']};
                 font-size: 11px;
+                background: transparent;
             }}
             QLineEdit#spotlightInput {{
-                background-color: {p['bg']};
+                background-color: {input_bg};
                 color: {p['text']};
-                border: 1.5px solid {p['border']};
-                border-radius: 10px;
+                border: 1.5px solid {glass_border};
+                border-radius: 11px;
                 padding: 12px 14px;
                 font-size: 15px;
             }}
@@ -93,19 +112,22 @@ class SpotlightDialog(QtWidgets.QDialog):
                 border: 1.5px solid {p['accent']};
             }}
             QListWidget#spotlightList {{
-                background-color: {p['bg']};
+                background-color: {list_bg};
                 color: {p['text']};
-                border: 1px solid {p['border']};
-                border-radius: 10px;
+                border: 1px solid {glass_border};
+                border-radius: 11px;
                 padding: 4px;
                 outline: none;
             }}
             QListWidget#spotlightList::item {{
                 padding: 8px 10px;
-                border-radius: 6px;
+                border-radius: 7px;
+            }}
+            QListWidget#spotlightList::item:hover {{
+                background-color: {item_hover};
             }}
             QListWidget#spotlightList::item:selected {{
-                background-color: {p['accent']};
+                background-color: {_hex_to_rgba(p['accent'], 0.85)};
                 color: #ffffff;
             }}
             """
